@@ -1,0 +1,354 @@
+"""Основная логика оркестрации сбора новостей, дедупликации, публикации и админ-команд."""
+
+from __future__ import annotations
+
+import html
+import logging
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+from .config import Settings
+from .models import CycleReport, FeedSource, NewsItem
+from .rss_fetcher import RSSFetcher
+from .storage import NewsStorage
+from .telegram_client import TelegramClient, TelegramError
+from .text_utils import is_voronezh_relevant, titles_are_similar
+
+logger = logging.getLogger(__name__)
+
+
+class VoronezhNewsBot:
+    """Новостной бот Воронежа для Telegram-канала."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        sources: list[FeedSource],
+        storage: NewsStorage,
+        fetcher: RSSFetcher,
+        telegram: TelegramClient | None = None,
+    ) -> None:
+        self.settings = settings
+        self.sources = sources
+        self.storage = storage
+        self.fetcher = fetcher
+        self.telegram = telegram
+
+    def _is_stale(self, item: NewsItem, now: datetime) -> bool:
+        if item.published_at is None:
+            return False
+        age_limit = timedelta(hours=self.settings.max_item_age_hours)
+        return (now - item.published_at) > age_limit
+
+    def run_once(
+        self,
+        *,
+        dry_run: bool = False,
+        seed_only: bool = False,
+        ignore_pause: bool = False,
+        stop_event: threading.Event | None = None,
+    ) -> CycleReport:
+        """Выполняет один полный цикл опроса лент и публикации свежих новостей."""
+        report = CycleReport()
+
+        if not dry_run and not seed_only and not ignore_pause and self.storage.is_paused():
+            report.paused = True
+            logger.info("Бот на паузе — цикл публикации пропущен.")
+            return report
+
+        all_items, by_source, fetch_errors = self.fetcher.fetch_all(self.sources)
+        report.fetched_sources = len(by_source)
+        report.failed_sources = len(fetch_errors)
+        report.total_items = len(all_items)
+
+        if not dry_run:
+            for source_id, items in by_source.items():
+                self.storage.record_source_success(source_id, len(items))
+            for source_id, err in fetch_errors.items():
+                self.storage.record_source_error(source_id, err)
+                report.errors.append(f"{source_id}: {err}")
+        else:
+            for source_id, err in fetch_errors.items():
+                report.errors.append(f"{source_id}: {err}")
+
+        already_initialized = self.storage.is_initialized()
+        recent_titles = self.storage.get_recent_titles(self.settings.dedup_lookback_hours)
+        seen_cycle_titles: list[str] = []
+        seen_cycle_urls: set[str] = set()
+
+        now = datetime.now(timezone.utc)
+        candidates: list[NewsItem] = []
+
+        for item in all_items:
+            if item.canonical_url and item.canonical_url in seen_cycle_urls:
+                report.duplicates_skipped += 1
+                continue
+
+            if self.storage.has_seen(item):
+                report.duplicates_skipped += 1
+                continue
+
+            if self._is_stale(item, now):
+                report.stale_skipped += 1
+                continue
+
+            if not is_voronezh_relevant(
+                item.title,
+                item.summary,
+                item.full_text,
+                item.categories,
+                scope=self.settings.voronezh_scope,
+                include_keywords=self.settings.include_keywords,
+                exclude_keywords=self.settings.exclude_keywords,
+            ):
+                report.filtered_out += 1
+                continue
+
+            is_similar = any(
+                titles_are_similar(item.title, prev, self.settings.dedup_similarity_threshold)
+                for prev in (*recent_titles, *seen_cycle_titles)
+            )
+            if is_similar:
+                report.duplicates_skipped += 1
+                if not dry_run:
+                    self.storage.record_item(item, posted=False)
+                continue
+
+            candidates.append(item)
+            seen_cycle_titles.append(item.title)
+            if item.canonical_url:
+                seen_cycle_urls.add(item.canonical_url)
+
+        if seed_only:
+            for item in candidates:
+                self.storage.record_item(item, posted=False)
+                report.seeded_skipped += 1
+            self.storage.mark_initialized()
+            self.storage.set_last_poll(self._report_summary(report))
+            return report
+
+        if not already_initialized:
+            limit = self.settings.initial_post_limit
+            to_publish = candidates[:limit]
+            to_seed = candidates[limit:]
+            if not dry_run:
+                for item in to_seed:
+                    self.storage.record_item(item, posted=False)
+            report.seeded_skipped += len(to_seed)
+        else:
+            to_publish = candidates[: self.settings.max_posts_per_cycle]
+
+        # Публикуем выбранные новости в хронологическом порядке (от старых к новым)
+        publish_ordered = list(reversed(to_publish))
+        for idx, item in enumerate(publish_ordered):
+            if stop_event is not None and stop_event.is_set():
+                break
+
+            if dry_run:
+                report.posted += 1
+                report.posted_titles.append(item.title)
+                report.posted_items.append(item)
+                continue
+
+            if self.telegram is None:
+                raise RuntimeError("TelegramClient не настроен для боевой публикации")
+
+            try:
+                msg_id = self.telegram.publish_news_item(
+                    self.settings.telegram_channel_id,
+                    item,
+                    send_images=self.settings.send_images,
+                    disable_notification=self.settings.disable_notification,
+                    tz_name=self.settings.timezone,
+                )
+                self.storage.record_item(item, posted=True, telegram_message_id=msg_id)
+                report.posted += 1
+                report.posted_titles.append(item.title)
+                report.posted_items.append(item)
+                logger.info("Опубликовано [%s]: %s (msg_id=%s)", item.source_name, item.title, msg_id)
+            except TelegramError as exc:
+                err_msg = f"Ошибка отправки '{item.title}': {exc}"
+                report.errors.append(err_msg)
+                logger.error(err_msg)
+                if exc.code in {401, 403, 404}:
+                    # Критическая ошибка прав/токена — не тратим остальные новости в этом цикле
+                    break
+
+            if idx + 1 < len(publish_ordered) and self.settings.post_delay_seconds > 0:
+                if stop_event is not None:
+                    stop_event.wait(self.settings.post_delay_seconds)
+                else:
+                    time.sleep(self.settings.post_delay_seconds)
+
+        if not dry_run:
+            self.storage.mark_initialized()
+            self.storage.set_last_poll(self._report_summary(report))
+
+        return report
+
+    def _report_summary(self, report: CycleReport) -> dict[str, int | bool]:
+        return {
+            "fetched_sources": report.fetched_sources,
+            "failed_sources": report.failed_sources,
+            "total_items": report.total_items,
+            "filtered_out": report.filtered_out,
+            "duplicates_skipped": report.duplicates_skipped,
+            "stale_skipped": report.stale_skipped,
+            "seeded_skipped": report.seeded_skipped,
+            "posted": report.posted,
+            "paused": report.paused,
+        }
+
+    def handle_admin_update(self, update: dict) -> str | None:
+        """Обрабатывает команду администратора из личного чата с ботом."""
+        message = update.get("message")
+        if not isinstance(message, dict):
+            return None
+
+        chat = message.get("chat") or {}
+        if chat.get("type") != "private":
+            return None
+
+        from_user = message.get("from") or {}
+        user_id = from_user.get("id")
+        if user_id not in self.settings.telegram_admin_ids:
+            return None
+
+        text = str(message.get("text") or "").strip()
+        if not text.startswith("/"):
+            return None
+
+        cmd = text.split()[0].split("@")[0].lower()
+        reply = self._dispatch_admin_command(cmd)
+        if reply and self.telegram is not None:
+            try:
+                self.telegram.send_message(
+                    chat["id"],
+                    reply,
+                    disable_web_page_preview=True,
+                )
+            except TelegramError as exc:
+                logger.warning("Не удалось ответить администратору %s: %s", user_id, exc)
+        return reply
+
+    def _dispatch_admin_command(self, cmd: str) -> str:
+        if cmd in {"/start", "/help"}:
+            return (
+                "🤖 <b>Бот новостей Воронежа</b>\n\n"
+                f"Канал: <code>{html.escape(self.settings.telegram_channel_id)}</code>\n"
+                f"Охват: <code>{html.escape(self.settings.voronezh_scope)}</code>\n"
+                f"Интервал: <code>{self.settings.poll_interval_seconds} сек</code>\n\n"
+                "Доступные команды:\n"
+                "/status — статистика и состояние бота\n"
+                "/fetch — немедленно проверить ленты и опубликовать новости\n"
+                "/sources — состояние RSS-источников\n"
+                "/pause — поставить автопубликацию на паузу\n"
+                "/resume — возобновить автопубликацию"
+            )
+
+        if cmd == "/pause":
+            self.storage.set_paused(True)
+            return "⏸ Автопубликация поставлена на паузу."
+
+        if cmd == "/resume":
+            self.storage.set_paused(False)
+            return "▶️ Автопубликация возобновлена."
+
+        if cmd == "/fetch":
+            report = self.run_once(ignore_pause=True)
+            return (
+                "🔄 <b>Проверка завершена</b>\n"
+                f"• Опубликовано: <b>{report.posted}</b>\n"
+                f"• Дубликатов пропущено: {report.duplicates_skipped}\n"
+                f"• Отфильтровано по охвату/словам: {report.filtered_out}\n"
+                f"• Ошибок источников: {report.failed_sources}"
+            )
+
+        if cmd == "/status":
+            stats = self.storage.get_stats()
+            state_label = "⏸ На паузе" if stats["paused"] else "🟢 Работает"
+            last_poll = stats["last_poll_at"] or "ещё не выполнялся"
+            return (
+                f"📊 <b>Статус бота</b>: {state_label}\n"
+                f"• Канал: <code>{html.escape(self.settings.telegram_channel_id)}</code>\n"
+                f"• Охват: <code>{html.escape(self.settings.voronezh_scope)}</code>\n"
+                f"• Всего опубликовано: <b>{stats['total_posted']}</b>\n"
+                f"• Всего в базе: {stats['total_seen']}\n"
+                f"• Последняя проверка (UTC): <code>{html.escape(str(last_poll))}</code>"
+            )
+
+        if cmd == "/sources":
+            stats = self.storage.get_stats()
+            health_map = {row["source_id"]: row for row in stats["sources"]}
+            lines = ["🗞 <b>Источники новостей</b>:"]
+            for src in self.sources:
+                status_icon = "✅" if src.enabled else "⚪"
+                info = health_map.get(src.id)
+                details = ""
+                if info:
+                    if info.get("consecutive_failures"):
+                        status_icon = "⚠️"
+                        details = f" — ошибка ({info['consecutive_failures']}x)"
+                    else:
+                        details = f" — опубликовано: {info.get('total_posted', 0)}"
+                lines.append(f"{status_icon} <b>{html.escape(src.name)}</b>{html.escape(details)}")
+            return "\n".join(lines)
+
+        return "Неизвестная команда. Используйте /help для списка команд."
+
+    def run_forever(self, stop_event: threading.Event | None = None) -> None:
+        """Запускает бесконечный цикл опроса RSS и обработки админ-команд."""
+        stopper = stop_event or threading.Event()
+        admin_enabled = (
+            self.settings.enable_admin_commands
+            and bool(self.settings.telegram_admin_ids)
+            and self.telegram is not None
+        )
+        update_offset: int | None = None
+
+        logger.info(
+            "Старт бота новостей Воронежа -> канал=%s, scope=%s, интервал=%s сек.",
+            self.settings.telegram_channel_id,
+            self.settings.voronezh_scope,
+            self.settings.poll_interval_seconds,
+        )
+
+        while not stopper.is_set():
+            cycle_start = time.monotonic()
+            try:
+                report = self.run_once(stop_event=stopper)
+                logger.info(
+                    "Цикл завершён: posted=%s, filtered=%s, duplicates=%s, seeded=%s, errors=%s",
+                    report.posted,
+                    report.filtered_out,
+                    report.duplicates_skipped,
+                    report.seeded_skipped,
+                    len(report.errors),
+                )
+            except Exception:
+                logger.exception("Неожиданная ошибка в цикле опроса")
+
+            next_poll_at = cycle_start + self.settings.poll_interval_seconds
+            while not stopper.is_set():
+                remaining = next_poll_at - time.monotonic()
+                if remaining <= 0:
+                    break
+
+                if admin_enabled and self.telegram is not None:
+                    poll_timeout = max(1, min(20, int(remaining)))
+                    try:
+                        updates = self.telegram.get_updates(
+                            offset=update_offset,
+                            timeout=poll_timeout,
+                        )
+                        for upd in updates:
+                            upd_id = upd.get("update_id")
+                            if isinstance(upd_id, int):
+                                update_offset = upd_id + 1
+                            self.handle_admin_update(upd)
+                    except TelegramError as exc:
+                        logger.warning("Ошибка getUpdates: %s", exc)
+                        stopper.wait(min(5.0, max(0.5, remaining)))
+                else:
+                    stopper.wait(min(1.0, max(0.1, remaining)))

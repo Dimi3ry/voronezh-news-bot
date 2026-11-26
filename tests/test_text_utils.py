@@ -1,0 +1,96 @@
+"""Тесты утилит очистки текста, гео-фильтрации, антидублирования и форматирования."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timezone
+
+from voronezh_news_bot.models import NewsItem
+from voronezh_news_bot.text_utils import (
+    encode_media_url,
+    extract_first_image_url,
+    format_telegram_post,
+    is_voronezh_relevant,
+    normalize_url,
+    strip_html,
+    titles_are_similar,
+)
+
+
+class TextUtilsTests(unittest.TestCase):
+    def test_strip_html_and_entities(self) -> None:
+        raw = (
+            "<p>В&nbsp;Воронеже&nbsp;&mdash; дождь.<script>alert(1)</script></p>"
+            "<p>Подробности &laquo;здесь&raquo;.</p>"
+        )
+        cleaned = strip_html(raw)
+        self.assertEqual(cleaned, "В Воронеже — дождь.\nПодробности «здесь».")
+
+    def test_extract_first_image_skips_pixel(self) -> None:
+        html_body = (
+            '<img src="https://example.com/1x1.gif">'
+            '<img src="/uploads/voronezh.jpg" alt="Воронеж">'
+        )
+        self.assertEqual(
+            extract_first_image_url(html_body, base_url="https://tv-gubernia.ru/news/1"),
+            "https://tv-gubernia.ru/uploads/voronezh.jpg",
+        )
+
+    def test_normalize_url_strips_utm(self) -> None:
+        url = "HTTPS://riavrn.ru/news/test/?utm_source=tg&utm_medium=post&id=42#frag"
+        self.assertEqual(normalize_url(url), "https://riavrn.ru/news/test?id=42")
+
+    def test_encode_media_url_cyrillic_and_spaces(self) -> None:
+        raw = "https://www.communa.ru/upload/iblock/Первая полоса (7).jpg"
+        encoded = encode_media_url(raw)
+        self.assertNotIn(" ", encoded)
+        self.assertIn("%D0%9F%D0%B5%D1%80%D0%B2%D0%B0%D1%8F%20", encoded)
+
+    def test_voronezh_scope_city_vs_region(self) -> None:
+        city_news = "В Воронеже на улице Тимирязева открыли новый сквер"
+        self.assertTrue(is_voronezh_relevant(city_news, scope="city"))
+        self.assertTrue(is_voronezh_relevant(city_news, scope="region"))
+
+        district_news = "В Бутурлиновском районе Воронежской области отремонтировали мост"
+        self.assertFalse(is_voronezh_relevant(district_news, scope="city"))
+        self.assertTrue(is_voronezh_relevant(district_news, scope="region"))
+
+        unrelated = "Минфин предложил новые правила для пивного бизнеса"
+        self.assertFalse(is_voronezh_relevant(unrelated, scope="city"))
+        self.assertFalse(is_voronezh_relevant(unrelated, scope="region"))
+        self.assertTrue(is_voronezh_relevant(unrelated, scope="all"))
+
+        excluded = "В Воронеже опубликовали гороскоп на неделю"
+        self.assertFalse(
+            is_voronezh_relevant(excluded, scope="city", exclude_keywords=("гороскоп",))
+        )
+
+    def test_titles_are_similar_cross_source(self) -> None:
+        t1 = "Концессию на реконструкцию трёх подземных переходов в Воронеже расторгнут"
+        t2 = "В Воронеже расторгнут концессию на реконструкцию трех подземных переходов"
+        t3 = "Воронежский «Факел» обыграл соперника в домашнем матче Кубка России"
+        self.assertTrue(titles_are_similar(t1, t2, threshold=0.62))
+        self.assertFalse(titles_are_similar(t1, t3, threshold=0.62))
+
+    def test_format_telegram_post_escapes_html_and_respects_limit(self) -> None:
+        item = NewsItem(
+            source_id="riavrn",
+            source_name='РИА <Воронеж>',
+            title='На площади Ленина открыли <b>новую</b> выставку & ярмарку',
+            url="https://riavrn.ru/news/1?a=1&b=2",
+            canonical_url="https://riavrn.ru/news/1?a=1&b=2",
+            guid="1",
+            summary="Очень подробный текст новости. " * 60,
+            categories=["Культура и отдых", "Город"],
+            published_at=datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc),
+        )
+        caption = format_telegram_post(item, max_length=1024, tz_name="Europe/Moscow")
+        self.assertLessEqual(len(caption), 1024)
+        self.assertIn("РИА &lt;Воронеж&gt;", caption)
+        self.assertIn("&lt;b&gt;новую&lt;/b&gt; выставку &amp; ярмарку", caption)
+        self.assertIn("26.11.2026 21:00", caption)
+        self.assertIn("#Воронеж", caption)
+
+
+if __name__ == "__main__":
+    unittest.main()

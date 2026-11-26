@@ -1,0 +1,255 @@
+"""Загрузка конфигурации из .env, переменных окружения и sources.json."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from .models import FeedSource
+
+DEFAULT_SOURCES: tuple[FeedSource, ...] = (
+    FeedSource(
+        id="riavrn",
+        name="РИА «Воронеж»",
+        url="https://riavrn.ru/rss/",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=1,
+    ),
+    FeedSource(
+        id="moe",
+        name="МОЁ! Online",
+        url="https://moe-online.ru/rss",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=2,
+    ),
+    FeedSource(
+        id="vestivrn",
+        name="Вести Воронеж",
+        url="https://vestivrn.ru/rss/",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=3,
+    ),
+    FeedSource(
+        id="gorcom36",
+        name="Горком36",
+        url="https://gorcom36.ru/rss/",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=4,
+    ),
+    FeedSource(
+        id="tvgubernia",
+        name="TV Губерния",
+        url="https://tv-gubernia.ru/feed/",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=5,
+    ),
+    FeedSource(
+        id="abireg",
+        name="Абирег",
+        url="https://abireg.ru/rss/",
+        enabled=True,
+        default_tag="Бизнес",
+        priority=6,
+    ),
+    FeedSource(
+        id="communa",
+        name="Коммуна",
+        url="https://communa.ru/rss/",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=7,
+    ),
+)
+
+VALID_SCOPES = frozenset({"city", "region", "all"})
+
+
+def load_dotenv(path: Path) -> None:
+    """Читает файл .env и добавляет отсутствующие переменные в os.environ."""
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if not key:
+            continue
+        if len(value) >= 2 and (
+            (value[0] == '"' and value[-1] == '"')
+            or (value[0] == "'" and value[-1] == "'")
+        ):
+            value = value[1:-1]
+        elif "#" in value:
+            # Срезаем inline-комментарий, если перед # есть пробел
+            parts = value.split(" #", 1)
+            value = parts[0].strip()
+        os.environ.setdefault(key, value)
+
+
+def _parse_bool(raw: str | None, default: bool) -> bool:
+    if raw is None or raw.strip() == "":
+        return default
+    val = raw.strip().lower()
+    if val in {"1", "true", "yes", "on", "да"}:
+        return True
+    if val in {"0", "false", "no", "off", "нет"}:
+        return False
+    raise ValueError(f"Некорректное булево значение: {raw!r}")
+
+
+def _parse_csv(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    return tuple(item.strip().lower() for item in raw.split(",") if item.strip())
+
+
+def _parse_admin_ids(raw: str | None) -> tuple[int, ...]:
+    if not raw:
+        return ()
+    ids: list[int] = []
+    for chunk in raw.split(","):
+        cleaned = chunk.strip()
+        if not cleaned:
+            continue
+        try:
+            ids.append(int(cleaned))
+        except ValueError as exc:
+            raise ValueError(
+                f"TELEGRAM_ADMIN_IDS должен содержать целые числа, получено {cleaned!r}"
+            ) from exc
+    return tuple(ids)
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """Настройки работы новостного бота."""
+
+    telegram_bot_token: str
+    telegram_channel_id: str
+    telegram_admin_ids: tuple[int, ...] = ()
+    enable_admin_commands: bool = True
+    poll_interval_seconds: int = 600
+    voronezh_scope: str = "city"
+    include_keywords: tuple[str, ...] = ()
+    exclude_keywords: tuple[str, ...] = ("гороскоп", "реклама", "erid")
+    dedup_similarity_threshold: float = 0.62
+    dedup_lookback_hours: int = 72
+    initial_post_limit: int = 3
+    max_posts_per_cycle: int = 10
+    max_item_age_hours: int = 48
+    post_delay_seconds: float = 2.5
+    send_images: bool = True
+    disable_notification: bool = False
+    timezone: str = "Europe/Moscow"
+    db_path: Path = Path("data/news_bot.db")
+    sources_path: Path = Path("sources.json")
+    http_timeout_seconds: int = 15
+    proxy_url: str | None = None
+    log_level: str = "INFO"
+
+
+def load_settings(
+    env_path: Path | None = None,
+    *,
+    require_telegram: bool = True,
+) -> Settings:
+    """Загружает и валидирует настройки приложения."""
+    target_env = env_path if env_path is not None else Path(".env")
+    load_dotenv(target_env)
+
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    channel_id = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
+
+    if require_telegram:
+        if not token or token.startswith("123456789:AABB"):
+            raise ValueError(
+                "Не задан TELEGRAM_BOT_TOKEN. Укажите токен от @BotFather в файле .env или переменных окружения."
+            )
+        if not channel_id or channel_id == "@voronezh_news_example":
+            raise ValueError(
+                "Не задан TELEGRAM_CHANNEL_ID. Укажите @username канала или его ID (-100...) в файле .env."
+            )
+
+    scope = os.environ.get("VORONEZH_SCOPE", "city").strip().lower()
+    if scope not in VALID_SCOPES:
+        raise ValueError(
+            f"VORONEZH_SCOPE должен быть одним из {sorted(VALID_SCOPES)}, получено {scope!r}"
+        )
+
+    poll_interval = max(30, int(os.environ.get("POLL_INTERVAL_SECONDS", "600")))
+    dedup_threshold = float(os.environ.get("DEDUP_SIMILARITY_THRESHOLD", "0.62"))
+    if not 0.0 <= dedup_threshold <= 1.0:
+        raise ValueError("DEDUP_SIMILARITY_THRESHOLD должен быть от 0.0 до 1.0")
+
+    exclude_raw = os.environ.get("EXCLUDE_KEYWORDS")
+    exclude_keywords = (
+        _parse_csv(exclude_raw)
+        if exclude_raw is not None
+        else ("гороскоп", "реклама", "erid")
+    )
+
+    proxy = os.environ.get("PROXY_URL", "").strip() or None
+
+    return Settings(
+        telegram_bot_token=token,
+        telegram_channel_id=channel_id,
+        telegram_admin_ids=_parse_admin_ids(os.environ.get("TELEGRAM_ADMIN_IDS")),
+        enable_admin_commands=_parse_bool(os.environ.get("ENABLE_ADMIN_COMMANDS"), True),
+        poll_interval_seconds=poll_interval,
+        voronezh_scope=scope,
+        include_keywords=_parse_csv(os.environ.get("INCLUDE_KEYWORDS")),
+        exclude_keywords=exclude_keywords,
+        dedup_similarity_threshold=dedup_threshold,
+        dedup_lookback_hours=max(1, int(os.environ.get("DEDUP_LOOKBACK_HOURS", "72"))),
+        initial_post_limit=max(0, int(os.environ.get("INITIAL_POST_LIMIT", "3"))),
+        max_posts_per_cycle=max(1, int(os.environ.get("MAX_POSTS_PER_CYCLE", "10"))),
+        max_item_age_hours=max(1, int(os.environ.get("MAX_ITEM_AGE_HOURS", "48"))),
+        post_delay_seconds=max(0.0, float(os.environ.get("POST_DELAY_SECONDS", "2.5"))),
+        send_images=_parse_bool(os.environ.get("SEND_IMAGES"), True),
+        disable_notification=_parse_bool(os.environ.get("DISABLE_NOTIFICATION"), False),
+        timezone=os.environ.get("TIMEZONE", "Europe/Moscow").strip() or "Europe/Moscow",
+        db_path=Path(os.environ.get("DB_PATH", "data/news_bot.db").strip() or "data/news_bot.db"),
+        sources_path=Path(os.environ.get("SOURCES_PATH", "sources.json").strip() or "sources.json"),
+        http_timeout_seconds=max(3, int(os.environ.get("HTTP_TIMEOUT_SECONDS", "15"))),
+        proxy_url=proxy,
+        log_level=os.environ.get("LOG_LEVEL", "INFO").strip().upper() or "INFO",
+    )
+
+
+def load_sources(sources_path: Path | None = None) -> list[FeedSource]:
+    """Загружает список источников из JSON-файла или возвращает встроенный список."""
+    if sources_path is None or not sources_path.is_file():
+        return list(DEFAULT_SOURCES)
+
+    data = json.loads(sources_path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ValueError(f"Файл источников {sources_path} должен содержать JSON-массив")
+
+    sources: list[FeedSource] = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        sources.append(
+            FeedSource(
+                id=str(entry["id"]).strip(),
+                name=str(entry["name"]).strip(),
+                url=str(entry["url"]).strip(),
+                enabled=bool(entry.get("enabled", True)),
+                default_tag=str(entry.get("default_tag", "Воронеж")).strip() or "Воронеж",
+                priority=int(entry.get("priority", 10)),
+            )
+        )
+    sources.sort(key=lambda item: item.priority)
+    return sources

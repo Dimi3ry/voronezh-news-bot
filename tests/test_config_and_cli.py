@@ -1,0 +1,82 @@
+"""Тесты загрузки конфигурации (.env, sources.json) и CLI-флагов."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from voronezh_news_bot.cli import main
+from voronezh_news_bot.config import load_settings, load_sources
+
+
+class ConfigAndCLITests(unittest.TestCase):
+    def test_load_settings_from_env_file_and_validate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text(
+                "\n".join([
+                    'TELEGRAM_BOT_TOKEN="987654:REAL_TOKEN"',
+                    "TELEGRAM_CHANNEL_ID=@vrn_channel",
+                    "TELEGRAM_ADMIN_IDS=111, 222",
+                    "VORONEZH_SCOPE=region",
+                    "POLL_INTERVAL_SECONDS=120",
+                    "SEND_IMAGES=false",
+                ]),
+                encoding="utf-8",
+            )
+            keys = (
+                "TELEGRAM_BOT_TOKEN",
+                "TELEGRAM_CHANNEL_ID",
+                "TELEGRAM_ADMIN_IDS",
+                "VORONEZH_SCOPE",
+                "POLL_INTERVAL_SECONDS",
+                "SEND_IMAGES",
+            )
+            clean_env = {k: v for k, v in os.environ.items() if k not in keys}
+            with patch.dict(os.environ, clean_env, clear=True):
+                settings = load_settings(env_file)
+                self.assertEqual(settings.telegram_bot_token, "987654:REAL_TOKEN")
+                self.assertEqual(settings.telegram_channel_id, "@vrn_channel")
+                self.assertEqual(settings.telegram_admin_ids, (111, 222))
+                self.assertEqual(settings.voronezh_scope, "region")
+                self.assertEqual(settings.poll_interval_seconds, 120)
+                self.assertFalse(settings.send_images)
+
+    def test_load_settings_rejects_placeholder_token(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text("TELEGRAM_BOT_TOKEN=\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(ValueError):
+                    load_settings(env_file, require_telegram=True)
+
+    def test_load_sources_orders_by_priority(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src_file = Path(tmp) / "sources.json"
+            src_file.write_text(
+                json.dumps([
+                    {"id": "b", "name": "B", "url": "https://b.test/rss", "priority": 5},
+                    {"id": "a", "name": "A", "url": "https://a.test/rss", "priority": 1},
+                ]),
+                encoding="utf-8",
+            )
+            loaded = load_sources(src_file)
+            self.assertEqual([s.id for s in loaded], ["a", "b"])
+
+    def test_cli_dry_run_with_missing_env_returns_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "dry.db"
+            sources_path = Path(tmp) / "sources.json"
+            sources_path.write_text("[]", encoding="utf-8")
+            with patch.dict(os.environ, {"DB_PATH": str(db_path)}, clear=False):
+                rc = main(["--dry-run", "--sources", str(sources_path), "--env", str(Path(tmp) / "missing.env")])
+            self.assertEqual(rc, 0)
+            self.assertTrue(db_path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

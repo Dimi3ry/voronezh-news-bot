@@ -1,0 +1,208 @@
+"""Интеграционные тесты цикла работы VoronezhNewsBot с замоканными сетью и Telegram."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from voronezh_news_bot.bot import VoronezhNewsBot
+from voronezh_news_bot.config import Settings
+from voronezh_news_bot.models import FeedSource, NewsItem
+from voronezh_news_bot.storage import NewsStorage
+
+
+class _FakeFetcher:
+    def __init__(self, by_source: dict[str, list[NewsItem]]) -> None:
+        self.by_source = by_source
+
+    def fetch_all(self, sources):
+        all_items: list[NewsItem] = []
+        result_by_src: dict[str, list[NewsItem]] = {}
+        for src in sources:
+            if not src.enabled:
+                continue
+            items = self.by_source.get(src.id, [])
+            result_by_src[src.id] = items
+            all_items.extend(items)
+        all_items.sort(key=lambda x: x.published_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        return all_items, result_by_src, {}
+
+
+class _FakeTelegram:
+    def __init__(self) -> None:
+        self.published: list[tuple[str, str]] = []
+        self.messages: list[tuple[int | str, str]] = []
+        self._next_id = 100
+
+    def publish_news_item(self, channel_id, item, **kwargs) -> int:
+        self._next_id += 1
+        self.published.append((str(channel_id), item.title))
+        return self._next_id
+
+    def send_message(self, chat_id, text, **kwargs) -> int:
+        self._next_id += 1
+        self.messages.append((chat_id, text))
+        return self._next_id
+
+
+class BotWorkflowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / "bot.db"
+        self.storage = NewsStorage(self.db_path)
+        self.settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@voronezh_news",
+            telegram_admin_ids=(42,),
+            voronezh_scope="city",
+            initial_post_limit=2,
+            post_delay_seconds=0.0,
+            db_path=self.db_path,
+        )
+        self.sources = [
+            FeedSource(id="riavrn", name="РИА «Воронеж»", url="https://riavrn.ru/rss/"),
+            FeedSource(id="moe", name="МОЁ! Online", url="https://moe-online.ru/rss"),
+        ]
+
+    def tearDown(self) -> None:
+        self.storage.close()
+        self.tmpdir.cleanup()
+
+    def test_first_run_seed_limit_dedup_and_chronological_order(self) -> None:
+        now = datetime.now(timezone.utc)
+        items_ria = [
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже обновили набережную у водохранилища",
+                url="https://riavrn.ru/news/1",
+                canonical_url="https://riavrn.ru/news/1",
+                guid="1",
+                published_at=now - timedelta(minutes=10),
+            ),
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="Старая новость о Воронеже",
+                url="https://riavrn.ru/news/2",
+                canonical_url="https://riavrn.ru/news/2",
+                guid="2",
+                published_at=now - timedelta(hours=5),
+            ),
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="Федеральный гороскоп на декабрь",
+                url="https://riavrn.ru/news/3",
+                canonical_url="https://riavrn.ru/news/3",
+                guid="3",
+                published_at=now - timedelta(minutes=5),
+            ),
+        ]
+        items_moe = [
+            NewsItem(
+                source_id="moe",
+                source_name="МОЁ! Online",
+                title="Набережную у водохранилища в Воронеже обновили к зиме",
+                url="https://moe-online.ru/news/9",
+                canonical_url="https://moe-online.ru/news/9",
+                guid="9",
+                published_at=now - timedelta(minutes=8),
+            ),
+            NewsItem(
+                source_id="moe",
+                source_name="МОЁ! Online",
+                title="В Воронеже запустили новые трамваи или автобусы по центру",
+                url="https://moe-online.ru/news/10",
+                canonical_url="https://moe-online.ru/news/10",
+                guid="10",
+                published_at=now - timedelta(minutes=3),
+            ),
+        ]
+
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            self.settings,
+            self.sources,
+            self.storage,
+            _FakeFetcher({"riavrn": items_ria, "moe": items_moe}),
+            tg,
+        )
+
+        # Первый запуск: 1 отфильтрована (гороскоп), 1 нечёткий дубль (набережная),
+        # осталось 3 кандидата -> initial_post_limit=2 публикует 2 самые свежие (от старой к новой), 1 отложена в seed
+        report = bot.run_once()
+        self.assertEqual(report.filtered_out, 1)
+        self.assertEqual(report.duplicates_skipped, 1)
+        self.assertEqual(report.seeded_skipped, 1)
+        self.assertEqual(report.posted, 2)
+        self.assertEqual(
+            [title for _, title in tg.published],
+            [
+                "Набережную у водохранилища в Воронеже обновили к зиме",
+                "В Воронеже запустили новые трамваи или автобусы по центру",
+            ],
+        )
+
+        # Повторный прогон по тем же лентам не должен ничего дублировать
+        report2 = bot.run_once()
+        self.assertEqual(report2.posted, 0)
+
+    def test_dry_run_does_not_mutate_database(self) -> None:
+        now = datetime.now(timezone.utc)
+        bot = VoronezhNewsBot(
+            self.settings,
+            self.sources[:1],
+            self.storage,
+            _FakeFetcher({
+                "riavrn": [
+                    NewsItem(
+                        source_id="riavrn",
+                        source_name="РИА «Воронеж»",
+                        title="В Воронеже открылся зимний фестиваль",
+                        url="https://riavrn.ru/news/50",
+                        canonical_url="https://riavrn.ru/news/50",
+                        guid="50",
+                        published_at=now,
+                    )
+                ]
+            }),
+            None,
+        )
+        report = bot.run_once(dry_run=True)
+        self.assertEqual(report.posted, 1)
+        self.assertFalse(self.storage.is_initialized())
+        self.assertEqual(self.storage.get_stats()["total_seen"], 0)
+
+    def test_admin_commands_auth_and_pause(self) -> None:
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            self.settings,
+            self.sources,
+            self.storage,
+            _FakeFetcher({"riavrn": [], "moe": []}),
+            tg,
+        )
+        # Посторонний пользователь игнорируется
+        res_stranger = bot.handle_admin_update({
+            "message": {"chat": {"id": 999, "type": "private"}, "from": {"id": 999}, "text": "/pause"}
+        })
+        self.assertIsNone(res_stranger)
+        self.assertFalse(self.storage.is_paused())
+
+        # Администратор ставит бота на паузу
+        res_admin = bot.handle_admin_update({
+            "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42}, "text": "/pause"}
+        })
+        self.assertIn("паузу", res_admin or "")
+        self.assertTrue(self.storage.is_paused())
+
+        report = bot.run_once()
+        self.assertTrue(report.paused)
+        self.assertEqual(report.posted, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

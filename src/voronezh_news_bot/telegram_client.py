@@ -1,0 +1,264 @@
+"""Клиент Telegram Bot API с загрузкой/конвертацией изображений и обработкой 429/ретраев."""
+
+from __future__ import annotations
+
+import io
+import logging
+import time
+from typing import Any
+
+import requests
+from PIL import Image, UnidentifiedImageError
+
+from .models import NewsItem
+from .text_utils import format_telegram_post
+
+logger = logging.getLogger(__name__)
+
+TELEGRAM_API_BASE = "https://api.telegram.org"
+MAX_IMAGE_BYTES = 9_500_000
+MIN_IMAGE_BYTES = 64
+MIN_IMAGE_DIMENSION = 64
+
+
+class TelegramError(RuntimeError):
+    """Ошибка ответа Telegram Bot API."""
+
+    def __init__(
+        self,
+        description: str,
+        *,
+        code: int | None = None,
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(description)
+        self.code = code
+        self.description = description
+        self.retry_after = retry_after
+
+
+class TelegramClient:
+    """Лёгкий синхронный клиент Telegram Bot API на базе requests.Session."""
+
+    def __init__(
+        self,
+        token: str,
+        *,
+        timeout: int = 15,
+        proxy_url: str | None = None,
+        session: requests.Session | None = None,
+        api_base: str = TELEGRAM_API_BASE,
+    ) -> None:
+        self.token = token
+        self.timeout = timeout
+        self.api_base = api_base.rstrip("/")
+        self._session = session or requests.Session()
+        if proxy_url and session is None:
+            self._session.proxies.update({"http": proxy_url, "https": proxy_url})
+
+    def _endpoint(self, method: str) -> str:
+        return f"{self.api_base}/bot{self.token}/{method}"
+
+    def _request(
+        self,
+        method: str,
+        *,
+        data: dict[str, Any] | None = None,
+        files: dict[str, Any] | None = None,
+        timeout: int | None = None,
+        max_attempts: int = 3,
+    ) -> Any:
+        url = self._endpoint(method)
+        req_timeout = timeout or self.timeout
+        last_exc: Exception | None = None
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                resp = self._session.post(url, data=data, files=files, timeout=req_timeout)
+            except requests.RequestException as exc:
+                last_exc = exc
+                if attempt < max_attempts:
+                    time.sleep(min(2 * attempt, 5))
+                    continue
+                raise TelegramError(f"Сетевая ошибка Telegram API ({method}): {exc}") from exc
+
+            try:
+                payload = resp.json()
+            except ValueError as exc:
+                if resp.status_code >= 500 and attempt < max_attempts:
+                    time.sleep(min(2 * attempt, 5))
+                    continue
+                raise TelegramError(
+                    f"Некорректный JSON от Telegram API ({method}): HTTP {resp.status_code}",
+                    code=resp.status_code,
+                ) from exc
+
+            if payload.get("ok"):
+                return payload.get("result")
+
+            code = int(payload.get("error_code") or resp.status_code or 0)
+            description = str(payload.get("description") or f"HTTP {resp.status_code}")
+            params = payload.get("parameters") or {}
+            retry_after = params.get("retry_after")
+
+            if code == 429 and retry_after is not None and attempt < max_attempts:
+                wait_seconds = min(int(retry_after) + 1, 60)
+                logger.warning("Telegram rate limit (429), пауза %s сек.", wait_seconds)
+                time.sleep(wait_seconds)
+                continue
+
+            if code >= 500 and attempt < max_attempts:
+                time.sleep(min(2 * attempt, 5))
+                continue
+
+            raise TelegramError(
+                description,
+                code=code,
+                retry_after=int(retry_after) if retry_after is not None else None,
+            )
+
+        raise TelegramError(f"Не удалось выполнить {method}: {last_exc}")
+
+    def get_me(self) -> dict[str, Any]:
+        return dict(self._request("getMe"))
+
+    def get_chat(self, chat_id: str | int) -> dict[str, Any]:
+        return dict(self._request("getChat", data={"chat_id": str(chat_id)}))
+
+    def get_updates(self, *, offset: int | None = None, timeout: int = 20) -> list[dict[str, Any]]:
+        data: dict[str, Any] = {
+            "timeout": timeout,
+            "allowed_updates": '["message"]',
+        }
+        if offset is not None:
+            data["offset"] = offset
+        result = self._request("getUpdates", data=data, timeout=timeout + 10)
+        return list(result) if isinstance(result, list) else []
+
+    def send_message(
+        self,
+        chat_id: str | int,
+        text: str,
+        *,
+        disable_web_page_preview: bool = False,
+        disable_notification: bool = False,
+    ) -> int:
+        result = self._request(
+            "sendMessage",
+            data={
+                "chat_id": str(chat_id),
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": "true" if disable_web_page_preview else "false",
+                "disable_notification": "true" if disable_notification else "false",
+            },
+        )
+        return int(result["message_id"])
+
+    def send_photo_bytes(
+        self,
+        chat_id: str | int,
+        photo_bytes: bytes,
+        filename: str,
+        caption: str,
+        *,
+        disable_notification: bool = False,
+    ) -> int:
+        content_type = "image/png" if filename.lower().endswith(".png") else "image/jpeg"
+        result = self._request(
+            "sendPhoto",
+            data={
+                "chat_id": str(chat_id),
+                "caption": caption,
+                "parse_mode": "HTML",
+                "disable_notification": "true" if disable_notification else "false",
+            },
+            files={"photo": (filename, photo_bytes, content_type)},
+        )
+        return int(result["message_id"])
+
+    def download_and_prepare_image(self, image_url: str) -> tuple[bytes, str] | None:
+        """Скачивает картинку и при необходимости конвертирует WEBP/RGBA в JPEG для Telegram."""
+        try:
+            resp = self._session.get(
+                image_url,
+                timeout=min(self.timeout, 12),
+                headers={"User-Agent": "VoronezhNewsBot/0.1"},
+            )
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            logger.debug("Не удалось скачать изображение %s: %s", image_url, exc)
+            return None
+
+        raw = resp.content
+        if len(raw) < MIN_IMAGE_BYTES or len(raw) > MAX_IMAGE_BYTES:
+            return None
+
+        try:
+            with Image.open(io.BytesIO(raw)) as img:
+                width, height = img.size
+                if width < MIN_IMAGE_DIMENSION or height < MIN_IMAGE_DIMENSION:
+                    return None
+                ratio = max(width, height) / max(1, min(width, height))
+                if ratio > 10:
+                    return None
+
+                fmt = (img.format or "").upper()
+                if fmt in {"JPEG", "JPG"} and len(raw) <= 5_000_000:
+                    return raw, "news.jpg"
+                if fmt == "PNG" and len(raw) <= 5_000_000:
+                    return raw, "news.png"
+
+                rgb = img.convert("RGB")
+                if max(width, height) > 1920:
+                    rgb.thumbnail((1920, 1920))
+                out = io.BytesIO()
+                rgb.save(out, format="JPEG", quality=88, optimize=True)
+                converted = out.getvalue()
+                if len(converted) > MAX_IMAGE_BYTES:
+                    return None
+                return converted, "news.jpg"
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            logger.debug("Файл %s не является корректным изображением: %s", image_url, exc)
+            return None
+
+    def publish_news_item(
+        self,
+        channel_id: str | int,
+        item: NewsItem,
+        *,
+        send_images: bool = True,
+        disable_notification: bool = False,
+        tz_name: str = "Europe/Moscow",
+    ) -> int:
+        """Публикует новость в канал с картинкой или как текстовый пост с предпросмотром."""
+        if send_images and item.image_url:
+            prepared = self.download_and_prepare_image(item.image_url)
+            if prepared is not None:
+                photo_bytes, filename = prepared
+                caption = format_telegram_post(item, max_length=1024, tz_name=tz_name)
+                try:
+                    return self.send_photo_bytes(
+                        channel_id,
+                        photo_bytes,
+                        filename,
+                        caption,
+                        disable_notification=disable_notification,
+                    )
+                except TelegramError as exc:
+                    if exc.code == 400:
+                        logger.warning(
+                            "Telegram отклонил фото для %s (%s), отправляю текстом.",
+                            item.url,
+                            exc.description,
+                        )
+                    else:
+                        raise
+
+        text = format_telegram_post(item, max_length=4096, tz_name=tz_name)
+        return self.send_message(
+            channel_id,
+            text,
+            disable_web_page_preview=False,
+            disable_notification=disable_notification,
+        )

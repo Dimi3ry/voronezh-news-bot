@@ -1,0 +1,465 @@
+"""Утилиты очистки текста, фильтрации по Воронежу, антидублирования и форматирования постов."""
+
+from __future__ import annotations
+
+import html
+import re
+from difflib import SequenceMatcher
+from html.parser import HTMLParser
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
+from zoneinfo import ZoneInfo
+
+from .models import NewsItem
+
+_TRACKING_PARAMS = frozenset({
+    "fbclid",
+    "gclid",
+    "yclid",
+    "ysclid",
+    "_openstat",
+    "from",
+    "ref",
+    "referrer",
+    "rs",
+})
+
+_BLOCK_BREAK_TAGS = frozenset({"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4"})
+_SKIP_CONTENT_TAGS = frozenset({"script", "style", "noscript"})
+
+_RE_MULTI_SPACE = re.compile(r"[ \t\r\f\v]+")
+_RE_MULTI_NEWLINE = re.compile(r"\n{3,}")
+_RE_WORD = re.compile(r"[a-zа-я0-9]+", re.IGNORECASE)
+
+_DEDUP_STOPWORDS = frozenset({
+    "в", "во", "на", "по", "из", "за", "от", "до", "для", "под", "над", "при",
+    "о", "об", "обо", "и", "а", "но", "или", "что", "как", "к", "ко", "с", "со",
+    "у", "не", "ни", "ли", "бы", "же", "это", "этот", "эта", "эти", "того", "его",
+    "ее", "их", "свой", "стал", "стала", "стали", "стало", "будет", "будут",
+    "может", "могут", "после", "перед", "через", "между", "более", "около",
+    "воронеж", "воронеже", "воронежа", "воронежу", "воронежской", "воронежская",
+    "воронежскую", "воронежском", "область", "области", "район", "районе", "районы",
+    "районов", "город", "городе", "города", "фото", "видео", "рассказали",
+    "сообщили", "назвали", "появилась", "появился", "появились",
+})
+
+# Признаки города Воронежа (городские топонимы, учреждения, клубы, администрация)
+_CITY_EXPLICIT_PATTERNS = (
+    re.compile(r"\bворонеж[ауе]?(?:ом)?\b"),
+    re.compile(r"\bворонежц(?:ы|ев|ам|ами|ах|а|у|ем|е)?\b"),
+    re.compile(r"\bворонежанк(?:а|и|у|ой|е)?\b"),
+    re.compile(r"\b(?:врн|vrn)\b"),
+    re.compile(r"\b(?:мэр(?:ия|ом|а|у)?\s+воронеж|администраци\w*\s+(?:города\s+)?воронеж|гордум\w*)"),
+    re.compile(r"\b(?:коминтерновск|левобережн|железнодорожн)\w*\s+район"),
+    re.compile(r"\b(?:ленинск|советск|центральн)\w*\s+район\w*\s+воронеж"),
+    re.compile(
+        r"\b(?:шилово|масловка|придонск|тенист|подгорн\w*|адмиралтейск\w*\s+площад|"
+        r"чернавск\w*\s+мост|северн\w*\s+мост|вогрэс|остужев|плехановск|кольцовск|"
+        r"проспект\w*\s+революции|московск\w*\s+проспект|воронежск\w*\s+водохранилищ|"
+        r"парк\w*\s+орленок|алые\s+паруса|вгу|вгту|вгму|вгау|вгуит)\b"
+    ),
+    re.compile(r"(?:«|\")?(?:факел|буран)(?:»|\")?"),
+)
+
+# Слово «воронежский» в сочетании с городскими объектами/субъектами
+_CITY_ADJECTIVE_PATTERN = re.compile(
+    r"\bворонежск\w+\s+(?!област|район|село|деревн|посел|хутор|губернатор|регион)"
+    r"(?:город|мэр|трасс|улиц|школ|лице|больниц|поликлиник|театр|музе|парк|"
+    r"маршрут|автобус|троллейбус|водител|врач|полиц|суд|клуб|команд|вуз|"
+    r"университет|завод|предприят|компани|бизнес|такси|жител|депутат)"
+)
+
+# Города и районы Воронежской области (для region-фильтра и отсечения чисто районных новостей в city-режиме)
+_OBLAST_ONLY_MARKERS = (
+    "воронежской области",
+    "воронежская область",
+    "воронежскую область",
+    "воронежском районе",
+    "лиски",
+    "лискинск",
+    "острогож",
+    "борисоглеб",
+    "россош",
+    "нововоронеж",
+    "семилук",
+    "рамон",
+    "новая усмань",
+    "новоусман",
+    "бобровск",
+    "павловск",
+    "бутурлинов",
+    "калачеев",
+    "калач",
+    "кантемиров",
+    "аннинск",
+    "эртиль",
+    "хохольск",
+    "репьев",
+    "нижнедевиц",
+    "талов",
+    "грибанов",
+    "поворин",
+    "петропавлов",
+    "богучар",
+    "верхнемамон",
+    "каширск",
+    "подгорен",
+    "ольховат",
+    "верхнехав",
+    "терновск",
+    "воробьев",
+    "панинск",
+)
+
+_CATEGORY_EMOJI: tuple[tuple[str, str], ...] = (
+    ("происшеств", "🚨"),
+    ("чп", "🚨"),
+    ("криминал", "🚨"),
+    ("дтп", "🚗"),
+    ("спорт", "⚽"),
+    ("футбол", "⚽"),
+    ("хоккей", "🏒"),
+    ("бизнес", "💼"),
+    ("экономик", "💼"),
+    ("финанс", "💼"),
+    ("недвижим", "🏗"),
+    ("строит", "🏗"),
+    ("транспорт", "🚌"),
+    ("жкх", "🏠"),
+    ("город", "🏙"),
+    ("благоустр", "🌳"),
+    ("обществ", "📰"),
+    ("власт", "🏛"),
+    ("политик", "🏛"),
+    ("культур", "🎭"),
+    ("образован", "🎓"),
+    ("медицин", "🏥"),
+    ("здоров", "🏥"),
+    ("погод", "🌦"),
+    ("эколог", "🌿"),
+)
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._chunks: list[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        if tag_l in _SKIP_CONTENT_TAGS:
+            self._skip_depth += 1
+        elif self._skip_depth == 0 and tag_l in _BLOCK_BREAK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l in _SKIP_CONTENT_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif self._skip_depth == 0 and tag_l in _BLOCK_BREAK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0 and data:
+            self._chunks.append(data)
+
+    def get_text(self) -> str:
+        joined = "".join(self._chunks).replace("\xa0", " ")
+        lines = [_RE_MULTI_SPACE.sub(" ", line).strip() for line in joined.splitlines()]
+        text = "\n".join(line for line in lines if line)
+        return _RE_MULTI_NEWLINE.sub("\n\n", text).strip()
+
+
+class _ImageExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.candidates: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "img":
+            return
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs}
+        for key in ("src", "data-src", "data-original"):
+            val = attr_map.get(key, "")
+            if val and not val.startswith("data:"):
+                self.candidates.append(val)
+                break
+
+
+def strip_html(raw: str | None) -> str:
+    """Очищает HTML-разметку, декодирует сущности и нормализует пробелы."""
+    if not raw:
+        return ""
+    parser = _TextExtractor()
+    parser.feed(raw)
+    parser.close()
+    return parser.get_text()
+
+
+def extract_first_image_url(raw_html: str | None, base_url: str = "") -> str | None:
+    """Извлекает URL первого подходящего изображения из HTML-фрагмента."""
+    if not raw_html:
+        return None
+    parser = _ImageExtractor()
+    parser.feed(raw_html)
+    parser.close()
+    for src in parser.candidates:
+        lower = src.lower()
+        if any(skip in lower for skip in (".svg", "1x1", "pixel", "counter", "favicon")):
+            continue
+        resolved = urljoin(base_url, src) if base_url else src
+        if resolved.startswith(("http://", "https://")):
+            return resolved
+    return None
+
+
+def normalize_url(url: str | None) -> str:
+    """Приводит URL к каноническому виду (без UTM-меток и лишних слэшей) для дедупликации."""
+    if not url:
+        return ""
+    raw = url.strip()
+    parts = urlsplit(raw)
+    if not parts.scheme or not parts.netloc:
+        return raw
+
+    filtered_query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=False)
+        if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
+    ]
+    path = parts.path or "/"
+    if path != "/" and path.endswith("/"):
+        path = path.rstrip("/")
+    return urlunsplit((
+        parts.scheme.lower(),
+        parts.netloc.lower(),
+        path,
+        urlencode(filtered_query),
+        "",
+    ))
+
+
+def encode_media_url(url: str) -> str:
+    """Корректно кодирует кириллицу и пробелы в URL медиафайла для HTTP-запросов."""
+    parts = urlsplit(url.strip())
+    if not parts.scheme or not parts.netloc:
+        return url
+    host = parts.hostname or ""
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        ascii_host = host
+    netloc = ascii_host
+    if parts.port:
+        netloc = f"{ascii_host}:{parts.port}"
+    encoded_path = quote(unquote(parts.path), safe="/:@!$&'()*+,;=-._~")
+    encoded_query = quote(unquote(parts.query), safe="=&/:@!$'()*+,;?-._~")
+    return urlunsplit((parts.scheme, netloc, encoded_path, encoded_query, ""))
+
+
+def _fold_yo(text: str) -> str:
+    return text.lower().replace("ё", "е")
+
+
+def is_voronezh_relevant(
+    title: str,
+    summary: str = "",
+    full_text: str = "",
+    categories: list[str] | None = None,
+    *,
+    scope: str = "city",
+    include_keywords: tuple[str, ...] = (),
+    exclude_keywords: tuple[str, ...] = (),
+) -> bool:
+    """Проверяет соответствие новости заданному охвату (city/region/all) и ключевым словам."""
+    cats = " ".join(categories or [])
+    combined = _fold_yo(f"{title}\n{summary}\n{cats}\n{full_text}")
+    headline_and_lead = _fold_yo(f"{title}\n{summary}")
+
+    for bad in exclude_keywords:
+        if _fold_yo(bad) in combined:
+            return False
+
+    if include_keywords:
+        if not any(_fold_yo(kw) in combined for kw in include_keywords):
+            return False
+
+    if scope == "all":
+        return True
+
+    has_city_signal = any(pat.search(headline_and_lead) for pat in _CITY_EXPLICIT_PATTERNS) or bool(
+        _CITY_ADJECTIVE_PATTERN.search(headline_and_lead)
+    )
+    if not has_city_signal and full_text:
+        full_folded = _fold_yo(full_text)
+        has_city_signal = any(pat.search(full_folded) for pat in _CITY_EXPLICIT_PATTERNS) or bool(
+            _CITY_ADJECTIVE_PATTERN.search(full_folded)
+        )
+
+    has_region_signal = "воронеж" in combined or any(
+        marker in combined for marker in _OBLAST_ONLY_MARKERS
+    )
+
+    if scope == "region":
+        return has_city_signal or has_region_signal
+
+    # scope == "city"
+    if has_city_signal:
+        return True
+    return False
+
+
+def tokenize_for_dedup(title: str) -> set[str]:
+    """Извлекает нормализованные основы значимых слов из заголовка для поиска дублей."""
+    folded = _fold_yo(title)
+    tokens: set[str] = set()
+    for word in _RE_WORD.findall(folded):
+        if len(word) < 3 or word in _DEDUP_STOPWORDS:
+            continue
+        stem = word[:5] if len(word) >= 5 else word
+        tokens.add(stem)
+    return tokens
+
+
+def titles_are_similar(
+    title_a: str,
+    title_b: str,
+    threshold: float = 0.62,
+) -> bool:
+    """Определяет, описывают ли два заголовка одно и то же событие."""
+    if threshold >= 1.0:
+        return False
+    norm_a = _fold_yo(title_a).strip()
+    norm_b = _fold_yo(title_b).strip()
+    if not norm_a or not norm_b:
+        return False
+    if norm_a == norm_b:
+        return True
+
+    tokens_a = tokenize_for_dedup(norm_a)
+    tokens_b = tokenize_for_dedup(norm_b)
+    if tokens_a and tokens_b:
+        intersection = len(tokens_a & tokens_b)
+        union = len(tokens_a | tokens_b)
+        jaccard = intersection / union
+        overlap = intersection / min(len(tokens_a), len(tokens_b))
+        if jaccard >= threshold:
+            return True
+        if min(len(tokens_a), len(tokens_b)) >= 3 and overlap >= max(threshold + 0.10, 0.72):
+            return True
+
+    seq_ratio = SequenceMatcher(None, norm_a, norm_b).ratio()
+    return seq_ratio >= max(threshold + 0.16, 0.80)
+
+
+def _pick_emoji(categories: list[str], title: str) -> str:
+    haystack = _fold_yo(" ".join(categories) + " " + title)
+    for prefix, emoji in _CATEGORY_EMOJI:
+        if prefix in haystack:
+            return emoji
+    return "📰"
+
+
+def build_hashtags(categories: list[str], default_tag: str = "Воронеж") -> list[str]:
+    """Формирует список до 3 аккуратных хэштегов без пробелов и спецсимволов."""
+    tags: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw_tag: str) -> None:
+        cleaned = re.sub(r"[^0-9A-Za-zА-Яа-яЁё_]+", "_", raw_tag.strip()).strip("_")
+        if not cleaned or len(cleaned) > 28:
+            return
+        key = _fold_yo(cleaned)
+        if key in seen:
+            return
+        seen.add(key)
+        tags.append(f"#{cleaned}")
+
+    _add("Воронеж")
+    if default_tag:
+        _add(default_tag)
+    for cat in categories:
+        if len(tags) >= 3:
+            break
+        _add(cat)
+    return tags[:3]
+
+
+def truncate_text(text: str, max_len: int) -> str:
+    """Обрезает текст по границе слова с многоточием."""
+    if max_len <= 0:
+        return ""
+    if len(text) <= max_len:
+        return text
+    if max_len <= 3:
+        return text[:max_len]
+    cut = text[: max_len - 1].rstrip()
+    last_space = cut.rfind(" ")
+    if last_space >= int(max_len * 0.55):
+        cut = cut[:last_space].rstrip(" ,;:-")
+    return f"{cut}…"
+
+
+def format_telegram_post(
+    item: NewsItem,
+    *,
+    max_length: int = 1024,
+    tz_name: str = "Europe/Moscow",
+) -> str:
+    """Формирует HTML-сообщение для Telegram в рамках лимита символов."""
+    emoji = _pick_emoji(item.categories, item.title)
+
+    time_part = ""
+    if item.published_at is not None:
+        try:
+            dt_local = item.published_at.astimezone(ZoneInfo(tz_name))
+            time_part = f" • {dt_local.strftime('%d.%m.%Y %H:%M')}"
+        except Exception:
+            time_part = ""
+
+    tags = build_hashtags(item.categories, item.default_tag)
+    tags_line = f"🏷 {' '.join(tags)}" if tags else ""
+
+    escaped_source = html.escape(item.source_name, quote=False)
+    escaped_url = html.escape(item.url, quote=True)
+    source_line = f'🗞 <a href="{escaped_url}">{escaped_source}</a>{html.escape(time_part, quote=False)}'
+
+    footer_parts = [part for part in (tags_line, source_line) if part]
+    footer = "\n".join(footer_parts)
+
+    # Сначала формируем заголовок (не более 260 символов, если весь пост короткий)
+    raw_title = item.title.strip()
+    escaped_title = html.escape(raw_title, quote=False)
+    header = f"{emoji} <b>{escaped_title}</b>"
+
+    # Если заголовок + подвал не помещаются в лимит, подрезаем заголовок до экранирования
+    min_overhead = len(f"{emoji} <b></b>\n\n{footer}")
+    if len(header) + 2 + len(footer) > max_length:
+        avail_title = max(20, max_length - min_overhead - 16)
+        raw_title = truncate_text(raw_title, avail_title)
+        header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
+        return f"{header}\n\n{footer}"[:max_length]
+
+    summary_clean = item.summary.strip()
+    if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
+        summary_clean = ""
+
+    if not summary_clean:
+        return f"{header}\n\n{footer}"
+
+    # Отводим под описание остаток лимита, но не более 380 символов для компактного вида
+    static_len = len(header) + len(footer) + 4  # два "\n\n"
+    max_summary_budget = min(380, max_length - static_len)
+    if max_summary_budget < 40:
+        return f"{header}\n\n{footer}"
+
+    # Учитываем возможное расширение спецсимволов при html.escape
+    candidate_summary = truncate_text(summary_clean, max_summary_budget)
+    escaped_summary = html.escape(candidate_summary, quote=False)
+    while len(header) + 4 + len(escaped_summary) + len(footer) > max_length and len(candidate_summary) > 20:
+        candidate_summary = truncate_text(candidate_summary, len(candidate_summary) - 20)
+        escaped_summary = html.escape(candidate_summary, quote=False)
+
+    if not escaped_summary:
+        return f"{header}\n\n{footer}"
+    return f"{header}\n\n{escaped_summary}\n\n{footer}"

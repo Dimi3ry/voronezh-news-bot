@@ -1,0 +1,250 @@
+"""SQLite-хранилище опубликованных и просмотренных новостей, состояния бота и здоровья лент."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from .models import NewsItem
+
+
+class NewsStorage:
+    """Потокобезопасное хранилище состояния бота в SQLite."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        if str(db_path) != ":memory:":
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS seen_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    dedup_key TEXT NOT NULL UNIQUE,
+                    canonical_url TEXT NOT NULL,
+                    guid TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    published_at TEXT,
+                    created_at TEXT NOT NULL,
+                    posted INTEGER NOT NULL DEFAULT 0,
+                    telegram_message_id INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_seen_canonical ON seen_items(canonical_url);
+                CREATE INDEX IF NOT EXISTS idx_seen_guid ON seen_items(source_id, guid);
+                CREATE INDEX IF NOT EXISTS idx_seen_created ON seen_items(created_at);
+
+                CREATE TABLE IF NOT EXISTS bot_state (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS source_health (
+                    source_id TEXT PRIMARY KEY,
+                    last_ok_at TEXT,
+                    last_error_at TEXT,
+                    last_error TEXT,
+                    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                    last_item_count INTEGER NOT NULL DEFAULT 0,
+                    total_posted INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            self._conn.close()
+
+    def _get_state(self, key: str, default: str | None = None) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM bot_state WHERE key = ?",
+                (key,),
+            ).fetchone()
+            return str(row["value"]) if row else default
+
+    def _set_state(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO bot_state(key, value) VALUES(?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (key, value),
+            )
+            self._conn.commit()
+
+    def is_initialized(self) -> bool:
+        """Возвращает True, если база уже прошла первичный проход (seed)."""
+        if self._get_state("initialized") == "1":
+            return True
+        with self._lock:
+            row = self._conn.execute("SELECT 1 FROM seen_items LIMIT 1").fetchone()
+            return row is not None
+
+    def mark_initialized(self) -> None:
+        self._set_state("initialized", "1")
+
+    def is_paused(self) -> bool:
+        return self._get_state("paused", "0") == "1"
+
+    def set_paused(self, paused: bool) -> None:
+        self._set_state("paused", "1" if paused else "0")
+
+    def set_last_poll(self, report_summary: dict[str, Any]) -> None:
+        self._set_state("last_poll_at", datetime.now(timezone.utc).isoformat())
+        self._set_state("last_poll_summary", json.dumps(report_summary, ensure_ascii=False))
+
+    def has_seen(self, item: NewsItem) -> bool:
+        """Проверяет, встречалась ли новость ранее по ключу, URL или GUID."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT 1 FROM seen_items
+                WHERE dedup_key = ?
+                   OR (canonical_url != '' AND canonical_url = ?)
+                   OR (guid != '' AND source_id = ? AND guid = ?)
+                LIMIT 1
+                """,
+                (item.dedup_key, item.canonical_url, item.source_id, item.guid),
+            ).fetchone()
+            return row is not None
+
+    def get_recent_titles(self, lookback_hours: int = 72) -> list[str]:
+        """Возвращает заголовки недавно обработанных/опубликованных новостей для нечёткой дедупликации."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).isoformat()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT title FROM seen_items
+                WHERE created_at >= ? AND posted = 1
+                ORDER BY id DESC
+                LIMIT 400
+                """,
+                (cutoff,),
+            ).fetchall()
+            return [str(r["title"]) for r in rows]
+
+    def record_item(
+        self,
+        item: NewsItem,
+        *,
+        posted: bool,
+        telegram_message_id: int | None = None,
+    ) -> None:
+        """Сохраняет новость в БД и обновляет счётчик источника при публикации."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        pub_iso = item.published_at.isoformat() if item.published_at else None
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO seen_items(
+                    dedup_key, canonical_url, guid, source_id, title,
+                    published_at, created_at, posted, telegram_message_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dedup_key) DO UPDATE SET
+                    posted = MAX(seen_items.posted, excluded.posted),
+                    telegram_message_id = COALESCE(excluded.telegram_message_id, seen_items.telegram_message_id)
+                """,
+                (
+                    item.dedup_key,
+                    item.canonical_url,
+                    item.guid,
+                    item.source_id,
+                    item.title,
+                    pub_iso,
+                    now_iso,
+                    1 if posted else 0,
+                    telegram_message_id,
+                ),
+            )
+            if posted:
+                self._conn.execute(
+                    """
+                    INSERT INTO source_health(source_id, total_posted)
+                    VALUES (?, 1)
+                    ON CONFLICT(source_id) DO UPDATE SET
+                        total_posted = source_health.total_posted + 1
+                    """,
+                    (item.source_id,),
+                )
+            self._conn.commit()
+
+    def record_source_success(self, source_id: str, item_count: int) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO source_health(
+                    source_id, last_ok_at, last_error, consecutive_failures, last_item_count
+                ) VALUES (?, ?, NULL, 0, ?)
+                ON CONFLICT(source_id) DO UPDATE SET
+                    last_ok_at = excluded.last_ok_at,
+                    last_error = NULL,
+                    consecutive_failures = 0,
+                    last_item_count = excluded.last_item_count
+                """,
+                (source_id, now_iso, item_count),
+            )
+            self._conn.commit()
+
+    def record_source_error(self, source_id: str, error: str) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO source_health(
+                    source_id, last_error_at, last_error, consecutive_failures
+                ) VALUES (?, ?, ?, 1)
+                ON CONFLICT(source_id) DO UPDATE SET
+                    last_error_at = excluded.last_error_at,
+                    last_error = excluded.last_error,
+                    consecutive_failures = source_health.consecutive_failures + 1
+                """,
+                (source_id, now_iso, error[:300]),
+            )
+            self._conn.commit()
+
+    def get_stats(self) -> dict[str, Any]:
+        """Возвращает общую статистику и состояние источников."""
+        with self._lock:
+            counts = self._conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_seen,
+                    COALESCE(SUM(CASE WHEN posted = 1 THEN 1 ELSE 0 END), 0) AS total_posted
+                FROM seen_items
+                """
+            ).fetchone()
+            health_rows = self._conn.execute(
+                """
+                SELECT source_id, last_ok_at, last_error_at, last_error,
+                       consecutive_failures, last_item_count, total_posted
+                FROM source_health
+                ORDER BY source_id
+                """
+            ).fetchall()
+
+        return {
+            "total_seen": int(counts["total_seen"]) if counts else 0,
+            "total_posted": int(counts["total_posted"]) if counts else 0,
+            "paused": self.is_paused(),
+            "last_poll_at": self._get_state("last_poll_at"),
+            "sources": [dict(row) for row in health_rows],
+        }

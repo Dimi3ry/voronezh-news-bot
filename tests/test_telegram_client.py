@@ -1,0 +1,131 @@
+"""Тесты TelegramClient: конвертация WEBP -> JPEG, фолбэк на текст, 429 retry-after."""
+
+from __future__ import annotations
+
+import io
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+from PIL import Image
+
+from voronezh_news_bot.models import NewsItem
+from voronezh_news_bot.telegram_client import TelegramClient
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, *, json_data=None, content: bytes = b"") -> None:
+        self.status_code = status_code
+        self._json = json_data
+        self.content = content
+
+    def json(self):
+        if self._json is None:
+            raise ValueError("not json")
+        return self._json
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            import requests
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+
+class _FakeSession:
+    def __init__(self, get_responses, post_responses) -> None:
+        self.get_responses = list(get_responses)
+        self.post_responses = list(post_responses)
+        self.post_calls: list[tuple[str, dict | None, dict | None]] = []
+        self.proxies: dict[str, str] = {}
+
+    def get(self, url, **kwargs):
+        return self.get_responses.pop(0)
+
+    def post(self, url, data=None, files=None, timeout=None):
+        self.post_calls.append((url, data, files))
+        return self.post_responses.pop(0)
+
+
+def _make_webp_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (160, 120), color=(20, 120, 220)).save(buf, format="WEBP")
+    return buf.getvalue()
+
+
+class TelegramClientTests(unittest.TestCase):
+    def test_webp_converted_to_jpeg_and_uploaded(self) -> None:
+        webp_bytes = _make_webp_bytes()
+        session = _FakeSession(
+            get_responses=[_FakeResponse(200, content=webp_bytes)],
+            post_responses=[_FakeResponse(200, json_data={"ok": True, "result": {"message_id": 77}})],
+        )
+        client = TelegramClient("123:ABC", session=session)
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже обновили набережную",
+            url="https://riavrn.ru/news/77",
+            canonical_url="https://riavrn.ru/news/77",
+            guid="77",
+            image_url="https://riavrn.ru/i/pic.webp",
+            published_at=datetime.now(timezone.utc),
+        )
+        msg_id = client.publish_news_item("@voronezh_test", item)
+        self.assertEqual(msg_id, 77)
+        url, _, files = session.post_calls[0]
+        self.assertTrue(url.endswith("/sendPhoto"))
+        filename, _, mime = files["photo"]
+        self.assertEqual(filename, "news.jpg")
+        self.assertEqual(mime, "image/jpeg")
+
+    def test_falls_back_to_text_when_send_photo_returns_400(self) -> None:
+        webp_bytes = _make_webp_bytes()
+        session = _FakeSession(
+            get_responses=[_FakeResponse(200, content=webp_bytes)],
+            post_responses=[
+                _FakeResponse(
+                    400,
+                    json_data={"ok": False, "error_code": 400, "description": "Bad Request: wrong photo"},
+                ),
+                _FakeResponse(200, json_data={"ok": True, "result": {"message_id": 88}}),
+            ],
+        )
+        client = TelegramClient("123:ABC", session=session)
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже открыли парк",
+            url="https://riavrn.ru/news/88",
+            canonical_url="https://riavrn.ru/news/88",
+            guid="88",
+            image_url="https://riavrn.ru/i/pic.webp",
+        )
+        msg_id = client.publish_news_item("@voronezh_test", item)
+        self.assertEqual(msg_id, 88)
+        self.assertTrue(session.post_calls[0][0].endswith("/sendPhoto"))
+        self.assertTrue(session.post_calls[1][0].endswith("/sendMessage"))
+
+    def test_retries_on_429_rate_limit(self) -> None:
+        session = _FakeSession(
+            get_responses=[],
+            post_responses=[
+                _FakeResponse(
+                    429,
+                    json_data={
+                        "ok": False,
+                        "error_code": 429,
+                        "description": "Too Many Requests",
+                        "parameters": {"retry_after": 1},
+                    },
+                ),
+                _FakeResponse(200, json_data={"ok": True, "result": {"message_id": 99}}),
+            ],
+        )
+        client = TelegramClient("123:ABC", session=session)
+        with patch("voronezh_news_bot.telegram_client.time.sleep") as sleep_mock:
+            msg_id = client.send_message("@voronezh_test", "Привет, Воронеж!")
+        self.assertEqual(msg_id, 99)
+        sleep_mock.assert_called_once_with(2)
+
+
+if __name__ == "__main__":
+    unittest.main()

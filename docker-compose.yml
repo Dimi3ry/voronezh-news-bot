@@ -1,0 +1,10 @@
+services:
+  voronezh-news-bot:
+    build: .
+    container_name: voronezh-news-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./sources.json:/app/sources.json:ro

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "riavrn",
+    "name": "РИА «Воронеж»",
+    "url": "https://riavrn.ru/rss/",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 1
+  },
+  {
+    "id": "moe",
+    "name": "МОЁ! Online",
+    "url": "https://moe-online.ru/rss",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 2
+  },
+  {
+    "id": "vestivrn",
+    "name": "Вести Воронеж",
+    "url": "https://vestivrn.ru/rss/",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 3
+  },
+  {
+    "id": "gorcom36",
+    "name": "Горком36",
+    "url": "https://gorcom36.ru/rss/",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 4
+  },
+  {
+    "id": "tvgubernia",
+    "name": "TV Губерния",
+    "url": "https://tv-gubernia.ru/feed/",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 5
+  },
+  {
+    "id": "abireg",
+    "name": "Абирег",
+    "url": "https://abireg.ru/rss/",
+    "enabled": true,
+    "default_tag": "Бизнес",
+    "priority": 6
+  },
+  {
+    "id": "communa",
+    "name": "Коммуна",
+    "url": "https://communa.ru/rss/",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 7
+  }
+]

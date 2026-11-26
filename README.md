@@ -92,7 +92,7 @@ python -m voronezh_news_bot --once
 
 В репозитории уже настроены два workflow в `.github/workflows/`:
 - **CI** (`.github/workflows/ci.yml`) — автоматически запускает `flake8` и тесты на каждый `push` в `main`.
-- **Run Voronezh News Bot** (`.github/workflows/run-bot.yml`) — каждые 15 минут запускает бота (`--once`) прямо на серверах GitHub Actions и сохраняет базу просмотренных новостей `news_bot.db` в отдельную служебную ветку `bot-state` (ветка `main` остаётся чистой).
+- **Run Voronezh News Bot** (`.github/workflows/run-bot.yml`) — каждые 30 минут запускает бота (`--once`) прямо на серверах GitHub Actions и сохраняет базу просмотренных новостей `news_bot.db` в отдельную служебную ветку `bot-state` (ветка `main` остаётся чистой).
 
 Чтобы бот заработал прямо из GitHub:
 
@@ -105,7 +105,7 @@ python -m voronezh_news_bot --once
 4. Перейдите во вкладку **Actions → Run Voronezh News Bot → Run workflow**:
    - сначала можно выбрать режим `dry-run` для проверки;
    - затем `once` (опубликует до `INITIAL_POST_LIMIT` свежих новостей) или `seed` (отметит текущие новости прочитанными без постинга).
-   - Далее расписание `*/15 * * * *` будет проверять новости автоматически.
+   - Далее расписание `*/30 * * * *` будет проверять новости автоматически.
 
 ---
 

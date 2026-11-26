@@ -159,6 +159,7 @@ class VoronezhNewsBot:
                     self.settings.telegram_channel_id,
                     item,
                     send_images=self.settings.send_images,
+                    include_source=self.settings.include_source,
                     disable_notification=self.settings.disable_notification,
                     tz_name=self.settings.timezone,
                 )

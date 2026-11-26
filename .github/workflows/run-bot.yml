@@ -97,6 +97,7 @@ jobs:
           MAX_POSTS_PER_CYCLE: ${{ vars.MAX_POSTS_PER_CYCLE || '10' }}
           MAX_ITEM_AGE_HOURS: ${{ vars.MAX_ITEM_AGE_HOURS || '48' }}
           SEND_IMAGES: ${{ vars.SEND_IMAGES || 'true' }}
+          INCLUDE_SOURCE: ${{ vars.INCLUDE_SOURCE || 'false' }}
           INCLUDE_KEYWORDS: ${{ vars.INCLUDE_KEYWORDS || '' }}
           EXCLUDE_KEYWORDS: ${{ vars.EXCLUDE_KEYWORDS || 'гороскоп,реклама,erid' }}
           DB_PATH: data/news_bot.db

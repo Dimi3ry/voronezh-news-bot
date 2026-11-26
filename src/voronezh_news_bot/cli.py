@@ -132,7 +132,12 @@ def _cmd_dry_run(bot: VoronezhNewsBot) -> int:
     print("-" * 60)
     for idx, item in enumerate(report.posted_items, start=1):
         limit = 1024 if (bot.settings.send_images and item.image_url) else 4096
-        rendered = format_telegram_post(item, max_length=limit, tz_name=bot.settings.timezone)
+        rendered = format_telegram_post(
+            item,
+            max_length=limit,
+            tz_name=bot.settings.timezone,
+            include_source=bot.settings.include_source,
+        )
         print(f"[{idx}] image={item.image_url or 'нет'}")
         print(rendered)
         print("-" * 60)

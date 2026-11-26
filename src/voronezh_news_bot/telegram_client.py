@@ -228,15 +228,21 @@ class TelegramClient:
         item: NewsItem,
         *,
         send_images: bool = True,
+        include_source: bool = False,
         disable_notification: bool = False,
         tz_name: str = "Europe/Moscow",
     ) -> int:
-        """Публикует новость в канал с картинкой или как текстовый пост с предпросмотром."""
+        """Публикует новость в канал с картинкой или как текстовый пост."""
         if send_images and item.image_url:
             prepared = self.download_and_prepare_image(item.image_url)
             if prepared is not None:
                 photo_bytes, filename = prepared
-                caption = format_telegram_post(item, max_length=1024, tz_name=tz_name)
+                caption = format_telegram_post(
+                    item,
+                    max_length=1024,
+                    tz_name=tz_name,
+                    include_source=include_source,
+                )
                 try:
                     return self.send_photo_bytes(
                         channel_id,
@@ -255,10 +261,15 @@ class TelegramClient:
                     else:
                         raise
 
-        text = format_telegram_post(item, max_length=4096, tz_name=tz_name)
+        text = format_telegram_post(
+            item,
+            max_length=4096,
+            tz_name=tz_name,
+            include_source=include_source,
+        )
         return self.send_message(
             channel_id,
             text,
-            disable_web_page_preview=False,
+            disable_web_page_preview=not include_source,
             disable_notification=disable_notification,
         )

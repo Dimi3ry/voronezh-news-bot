@@ -405,26 +405,38 @@ def format_telegram_post(
     *,
     max_length: int = 1024,
     tz_name: str = "Europe/Moscow",
+    include_source: bool = False,
 ) -> str:
     """Формирует HTML-сообщение для Telegram в рамках лимита символов."""
     emoji = _pick_emoji(item.categories, item.title)
 
-    time_part = ""
+    time_only = ""
     if item.published_at is not None:
         try:
             dt_local = item.published_at.astimezone(ZoneInfo(tz_name))
-            time_part = f" • {dt_local.strftime('%d.%m.%Y %H:%M')}"
+            time_only = dt_local.strftime("%d.%m.%Y %H:%M")
         except Exception:
-            time_part = ""
+            time_only = ""
 
     tags = build_hashtags(item.categories, item.default_tag)
     tags_line = f"🏷 {' '.join(tags)}" if tags else ""
 
-    escaped_source = html.escape(item.source_name, quote=False)
-    escaped_url = html.escape(item.url, quote=True)
-    source_line = f'🗞 <a href="{escaped_url}">{escaped_source}</a>{html.escape(time_part, quote=False)}'
+    if include_source:
+        escaped_source = html.escape(item.source_name, quote=False)
+        escaped_url = html.escape(item.url, quote=True)
+        time_suffix = f" • {time_only}" if time_only else ""
+        source_line = f'🗞 <a href="{escaped_url}">{escaped_source}</a>{html.escape(time_suffix, quote=False)}'
+        footer_parts = [part for part in (tags_line, source_line) if part]
+    else:
+        if tags_line and time_only:
+            footer_parts = [f"{tags_line} • {html.escape(time_only, quote=False)}"]
+        elif tags_line:
+            footer_parts = [tags_line]
+        elif time_only:
+            footer_parts = [f"🕒 {html.escape(time_only, quote=False)}"]
+        else:
+            footer_parts = []
 
-    footer_parts = [part for part in (tags_line, source_line) if part]
     footer = "\n".join(footer_parts)
 
     # Сначала формируем заголовок (не более 260 символов, если весь пост короткий)

@@ -84,12 +84,22 @@ class TextUtilsTests(unittest.TestCase):
             categories=["Культура и отдых", "Город"],
             published_at=datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc),
         )
+        # По умолчанию источник и ссылка скрыты
         caption = format_telegram_post(item, max_length=1024, tz_name="Europe/Moscow")
         self.assertLessEqual(len(caption), 1024)
-        self.assertIn("РИА &lt;Воронеж&gt;", caption)
+        self.assertNotIn("РИА", caption)
+        self.assertNotIn("riavrn.ru", caption)
+        self.assertNotIn("<a href=", caption)
         self.assertIn("&lt;b&gt;новую&lt;/b&gt; выставку &amp; ярмарку", caption)
         self.assertIn("26.11.2026 21:00", caption)
         self.assertIn("#Воронеж", caption)
+
+        # При явном include_source=True источник и ссылка отображаются экранированно
+        caption_with_src = format_telegram_post(
+            item, max_length=1024, tz_name="Europe/Moscow", include_source=True
+        )
+        self.assertIn("РИА &lt;Воронеж&gt;", caption_with_src)
+        self.assertIn("https://riavrn.ru/news/1?a=1&amp;b=2", caption_with_src)
 
 
 if __name__ == "__main__":

@@ -45,6 +45,7 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertEqual(settings.voronezh_scope, "region")
                 self.assertEqual(settings.poll_interval_seconds, 120)
                 self.assertFalse(settings.send_images)
+                self.assertFalse(settings.include_source)
 
     def test_load_settings_rejects_placeholder_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

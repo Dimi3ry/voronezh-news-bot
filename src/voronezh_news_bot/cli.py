@@ -137,6 +137,7 @@ def _cmd_dry_run(bot: VoronezhNewsBot) -> int:
             max_length=limit,
             tz_name=bot.settings.timezone,
             include_source=bot.settings.include_source,
+            include_timestamp=bot.settings.include_timestamp,
         )
         print(f"[{idx}] image={item.image_url or 'нет'}")
         print(rendered)

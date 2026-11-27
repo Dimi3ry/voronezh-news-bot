@@ -152,6 +152,7 @@ class Settings:
     post_delay_seconds: float = 2.5
     send_images: bool = True
     include_source: bool = False
+    include_timestamp: bool = False
     disable_notification: bool = False
     timezone: str = "Europe/Moscow"
     db_path: Path = Path("data/news_bot.db")
@@ -220,6 +221,7 @@ def load_settings(
         post_delay_seconds=max(0.0, float(os.environ.get("POST_DELAY_SECONDS", "2.5"))),
         send_images=_parse_bool(os.environ.get("SEND_IMAGES"), True),
         include_source=_parse_bool(os.environ.get("INCLUDE_SOURCE"), False),
+        include_timestamp=_parse_bool(os.environ.get("INCLUDE_TIMESTAMP"), False),
         disable_notification=_parse_bool(os.environ.get("DISABLE_NOTIFICATION"), False),
         timezone=os.environ.get("TIMEZONE", "Europe/Moscow").strip() or "Europe/Moscow",
         db_path=Path(os.environ.get("DB_PATH", "data/news_bot.db").strip() or "data/news_bot.db"),

@@ -406,12 +406,13 @@ def format_telegram_post(
     max_length: int = 1024,
     tz_name: str = "Europe/Moscow",
     include_source: bool = False,
+    include_timestamp: bool = False,
 ) -> str:
     """Формирует HTML-сообщение для Telegram в рамках лимита символов."""
     emoji = _pick_emoji(item.categories, item.title)
 
     time_only = ""
-    if item.published_at is not None:
+    if include_timestamp and item.published_at is not None:
         try:
             dt_local = item.published_at.astimezone(ZoneInfo(tz_name))
             time_only = dt_local.strftime("%d.%m.%Y %H:%M")
@@ -439,39 +440,41 @@ def format_telegram_post(
 
     footer = "\n".join(footer_parts)
 
+    def _join_sections(*parts: str) -> str:
+        return "\n\n".join(part for part in parts if part)
+
     # Сначала формируем заголовок (не более 260 символов, если весь пост короткий)
     raw_title = item.title.strip()
     escaped_title = html.escape(raw_title, quote=False)
     header = f"{emoji} <b>{escaped_title}</b>"
 
     # Если заголовок + подвал не помещаются в лимит, подрезаем заголовок до экранирования
-    min_overhead = len(f"{emoji} <b></b>\n\n{footer}")
-    if len(header) + 2 + len(footer) > max_length:
+    footer_sep = f"\n\n{footer}" if footer else ""
+    min_overhead = len(f"{emoji} <b></b>{footer_sep}")
+    if len(_join_sections(header, footer)) > max_length:
         avail_title = max(20, max_length - min_overhead - 16)
         raw_title = truncate_text(raw_title, avail_title)
         header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
-        return f"{header}\n\n{footer}"[:max_length]
+        return _join_sections(header, footer)[:max_length]
 
     summary_clean = item.summary.strip()
     if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
         summary_clean = ""
 
     if not summary_clean:
-        return f"{header}\n\n{footer}"
+        return _join_sections(header, footer)
 
     # Отводим под описание остаток лимита, но не более 380 символов для компактного вида
-    static_len = len(header) + len(footer) + 4  # два "\n\n"
+    static_len = len(header) + len(footer_sep) + 2
     max_summary_budget = min(380, max_length - static_len)
     if max_summary_budget < 40:
-        return f"{header}\n\n{footer}"
+        return _join_sections(header, footer)
 
     # Учитываем возможное расширение спецсимволов при html.escape
     candidate_summary = truncate_text(summary_clean, max_summary_budget)
     escaped_summary = html.escape(candidate_summary, quote=False)
-    while len(header) + 4 + len(escaped_summary) + len(footer) > max_length and len(candidate_summary) > 20:
+    while len(_join_sections(header, escaped_summary, footer)) > max_length and len(candidate_summary) > 20:
         candidate_summary = truncate_text(candidate_summary, len(candidate_summary) - 20)
         escaped_summary = html.escape(candidate_summary, quote=False)
 
-    if not escaped_summary:
-        return f"{header}\n\n{footer}"
-    return f"{header}\n\n{escaped_summary}\n\n{footer}"
+    return _join_sections(header, escaped_summary, footer)

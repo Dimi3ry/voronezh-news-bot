@@ -229,6 +229,7 @@ class TelegramClient:
         *,
         send_images: bool = True,
         include_source: bool = False,
+        include_timestamp: bool = False,
         disable_notification: bool = False,
         tz_name: str = "Europe/Moscow",
     ) -> int:
@@ -242,6 +243,7 @@ class TelegramClient:
                     max_length=1024,
                     tz_name=tz_name,
                     include_source=include_source,
+                    include_timestamp=include_timestamp,
                 )
                 try:
                     return self.send_photo_bytes(
@@ -266,6 +268,7 @@ class TelegramClient:
             max_length=4096,
             tz_name=tz_name,
             include_source=include_source,
+            include_timestamp=include_timestamp,
         )
         return self.send_message(
             channel_id,

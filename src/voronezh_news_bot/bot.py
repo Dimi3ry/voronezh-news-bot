@@ -160,6 +160,7 @@ class VoronezhNewsBot:
                     item,
                     send_images=self.settings.send_images,
                     include_source=self.settings.include_source,
+                    include_timestamp=self.settings.include_timestamp,
                     disable_notification=self.settings.disable_notification,
                     tz_name=self.settings.timezone,
                 )

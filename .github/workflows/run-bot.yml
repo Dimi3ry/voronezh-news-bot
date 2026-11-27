@@ -87,6 +87,9 @@ jobs:
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
           VK_ACCESS_TOKEN: ${{ secrets.VK_ACCESS_TOKEN }}
+          VK_CLIENT_ID: ${{ secrets.VK_CLIENT_ID || vars.VK_CLIENT_ID || '' }}
+          VK_REFRESH_TOKEN: ${{ secrets.VK_REFRESH_TOKEN }}
+          VK_DEVICE_ID: ${{ secrets.VK_DEVICE_ID }}
           VK_GROUP_ID: ${{ secrets.VK_GROUP_ID || vars.VK_GROUP_ID || '' }}
           VK_API_VERSION: ${{ vars.VK_API_VERSION || '5.199' }}
           VORONEZH_SCOPE: ${{ vars.VORONEZH_SCOPE || 'city' }}

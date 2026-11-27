@@ -3,18 +3,30 @@
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 
 from voronezh_news_bot.bot import VoronezhNewsBot
+from voronezh_news_bot.cli import main
 from voronezh_news_bot.config import Settings
 from voronezh_news_bot.models import FeedSource, NewsItem
 from voronezh_news_bot.storage import NewsStorage
-from voronezh_news_bot.vk_client import VKClient, VKError
+from voronezh_news_bot.vk_client import (
+    VKClient,
+    VKError,
+    VKIDTokenManager,
+    build_vkid_authorize_url,
+    exchange_vkid_code,
+    parse_vkid_callback,
+)
 
 
 class _FakeResp:
@@ -41,7 +53,7 @@ class _FakeVKSession:
         return self.get_responses.pop(0)
 
     def post(self, url, data=None, files=None, timeout=None):
-        self.post_calls.append((url, data, files))
+        self.post_calls.append((url, dict(data) if data is not None else None, files))
         return self.post_responses.pop(0)
 
 
@@ -154,6 +166,202 @@ class VKClientTests(unittest.TestCase):
                 self.assertEqual(storage.get_stats()["total_posted"], 1)
             finally:
                 storage.close()
+
+    def test_vkid_pkce_url_callback_and_code_exchange(self) -> None:
+        auth = build_vkid_authorize_url("51999999", scope="wall photos groups")
+        parsed_url = urlsplit(auth["url"])
+        qs = parse_qs(parsed_url.query)
+        self.assertEqual(qs["client_id"], ["51999999"])
+        self.assertEqual(qs["response_type"], ["code"])
+        self.assertEqual(qs["code_challenge_method"], ["S256"])
+        self.assertEqual(qs["code_challenge"], [auth["code_challenge"]])
+        self.assertGreaterEqual(len(auth["code_verifier"]), 43)
+
+        cb = parse_vkid_callback(
+            f"https://oauth.vk.com/blank.html?code=vk2.c.abc&device_id=dev-123&state={auth['state']}"
+        )
+        self.assertEqual(cb["code"], "vk2.c.abc")
+        self.assertEqual(cb["device_id"], "dev-123")
+
+        sess = _FakeVKSession(
+            get_responses=[],
+            post_responses=[
+                _FakeResp(
+                    json_data={
+                        "access_token": "vk2.a.first",
+                        "refresh_token": "vk2.r.first",
+                        "expires_in": 3600,
+                        "user_id": 1001,
+                        "scope": "wall photos groups",
+                    }
+                )
+            ],
+        )
+        tokens = exchange_vkid_code(
+            client_id="51999999",
+            code=cb["code"],
+            device_id=cb["device_id"],
+            code_verifier=auth["code_verifier"],
+            state=cb["state"],
+            expected_state=auth["state"],
+            session=sess,
+        )
+        self.assertEqual(tokens["access_token"], "vk2.a.first")
+        self.assertEqual(tokens["refresh_token"], "vk2.r.first")
+        _, form_data, _ = sess.post_calls[0]
+        self.assertEqual(form_data["grant_type"], "authorization_code")
+        self.assertEqual(form_data["code_verifier"], auth["code_verifier"])
+        self.assertEqual(form_data["device_id"], "dev-123")
+
+    def test_token_manager_rotates_and_persists_in_storage_and_recovers_on_error_5(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "vk_tokens.db"
+            storage = NewsStorage(db_path)
+            try:
+                oauth_sess = _FakeVKSession(
+                    get_responses=[],
+                    post_responses=[
+                        _FakeResp(
+                            json_data={
+                                "access_token": "vk2.a.gen1",
+                                "refresh_token": "vk2.r.rot1",
+                                "expires_in": 3600,
+                            }
+                        ),
+                        _FakeResp(
+                            json_data={
+                                "access_token": "vk2.a.gen2",
+                                "refresh_token": "vk2.r.rot2",
+                                "expires_in": 3600,
+                            }
+                        ),
+                    ],
+                )
+                mgr = VKIDTokenManager(
+                    client_id="51999999",
+                    refresh_token="vk2.r.seed",
+                    device_id="dev-1",
+                    storage=storage,
+                    session=oauth_sess,
+                )
+                self.assertEqual(mgr.get_access_token(), "vk2.a.gen1")
+                self.assertEqual(storage.get_state(VKIDTokenManager.STATE_REFRESH_TOKEN), "vk2.r.rot1")
+
+                # Новый запуск (секрет прежний, но в SQLite уже свежий access_token и ротированный refresh_token)
+                mgr2 = VKIDTokenManager(
+                    client_id="51999999",
+                    refresh_token="vk2.r.seed",
+                    device_id="dev-1",
+                    storage=storage,
+                    session=oauth_sess,
+                )
+                self.assertEqual(mgr2.get_access_token(), "vk2.a.gen1")
+                self.assertEqual(len(oauth_sess.post_calls), 1)
+
+                # Если VK API вернул ошибку 5 — принудительно обновляем токен и повторяем запрос
+                vk_sess = _FakeVKSession(
+                    get_responses=[],
+                    post_responses=[
+                        _FakeResp(json_data={"error": {"error_code": 5, "error_msg": "User authorization failed"}}),
+                        _FakeResp(json_data={"response": {"post_id": 777}}),
+                    ],
+                )
+                client = VKClient(None, "12345", session=vk_sess, token_manager=mgr2)
+                post_id = client.post_text("Пост после автообновления")
+                self.assertEqual(post_id, 777)
+                self.assertEqual(vk_sess.post_calls[0][1]["access_token"], "vk2.a.gen1")
+                self.assertEqual(vk_sess.post_calls[1][1]["access_token"], "vk2.a.gen2")
+                self.assertEqual(oauth_sess.post_calls[1][1]["refresh_token"], "vk2.r.rot1")
+                self.assertEqual(storage.get_state(VKIDTokenManager.STATE_REFRESH_TOKEN), "vk2.r.rot2")
+            finally:
+                storage.close()
+
+    def test_token_manager_adopts_updated_seed_secret(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "seed.db"
+            storage = NewsStorage(db_path)
+            try:
+                sess = _FakeVKSession(
+                    get_responses=[],
+                    post_responses=[
+                        _FakeResp(
+                            json_data={
+                                "access_token": "vk2.a.old",
+                                "refresh_token": "vk2.r.old_rot",
+                                "expires_in": 3600,
+                            }
+                        ),
+                        _FakeResp(
+                            json_data={
+                                "access_token": "vk2.a.new",
+                                "refresh_token": "vk2.r.new_rot",
+                                "expires_in": 3600,
+                            }
+                        ),
+                    ],
+                )
+                mgr1 = VKIDTokenManager(
+                    client_id="519",
+                    refresh_token="vk2.r.seed_v1",
+                    device_id="dev-1",
+                    storage=storage,
+                    session=sess,
+                )
+                self.assertEqual(mgr1.get_access_token(), "vk2.a.old")
+
+                # Пользователь переавторизовался и обновил VK_REFRESH_TOKEN в GitHub Secrets
+                mgr2 = VKIDTokenManager(
+                    client_id="519",
+                    refresh_token="vk2.r.seed_v2",
+                    device_id="dev-2",
+                    storage=storage,
+                    session=sess,
+                )
+                self.assertEqual(mgr2.get_access_token(), "vk2.a.new")
+                self.assertEqual(sess.post_calls[1][1]["refresh_token"], "vk2.r.seed_v2")
+                self.assertEqual(sess.post_calls[1][1]["device_id"], "dev-2")
+            finally:
+                storage.close()
+
+    def test_cli_vk_auth_url_and_exchange_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "cli_vk.db"
+            missing_env = Path(tmp) / "missing.env"
+            with patch.dict(os.environ, {"DB_PATH": str(db_path)}, clear=False):
+                out1 = io.StringIO()
+                with redirect_stdout(out1):
+                    rc1 = main(["--env", str(missing_env), "--vk-auth-url", "--vk-client-id", "51999999"])
+                self.assertEqual(rc1, 0)
+                text1 = out1.getvalue()
+                self.assertIn("https://id.vk.ru/authorize?", text1)
+
+                storage = NewsStorage(db_path)
+                try:
+                    saved_state = storage.get_state("vk_pkce_state") or ""
+                finally:
+                    storage.close()
+
+                callback = f"https://oauth.vk.com/blank.html?code=code123&device_id=dev99&state={saved_state}"
+                out2 = io.StringIO()
+                with (
+                    patch(
+                        "voronezh_news_bot.cli.exchange_vkid_code",
+                        return_value={
+                            "access_token": "vk2.a.tok",
+                            "refresh_token": "vk2.r.tok",
+                            "expires_in": 3600,
+                            "scope": "wall photos groups",
+                        },
+                    ) as mock_ex,
+                    redirect_stdout(out2),
+                ):
+                    rc2 = main(["--env", str(missing_env), "--vk-exchange", callback])
+                self.assertEqual(rc2, 0)
+                self.assertEqual(mock_ex.call_args.kwargs["client_id"], "51999999")
+                self.assertEqual(mock_ex.call_args.kwargs["device_id"], "dev99")
+                text2 = out2.getvalue()
+                self.assertIn("VK_REFRESH_TOKEN=vk2.r.tok", text2)
+                self.assertIn("VK_DEVICE_ID=dev99", text2)
 
 
 if __name__ == "__main__":

@@ -10,12 +10,20 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from .config import load_settings, load_sources
+from .config import Settings, load_settings, load_sources
 from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
 from .text_utils import format_telegram_post
-from .vk_client import VKClient, VKError
+from .vk_client import (
+    VK_DEFAULT_SCOPE,
+    VKClient,
+    VKError,
+    VKIDTokenManager,
+    build_vkid_authorize_url,
+    exchange_vkid_code,
+    parse_vkid_callback,
+)
 from .bot import VoronezhNewsBot
 
 
@@ -62,6 +70,31 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Не отправлять сообщения в Telegram и не изменять БД (работает и с --morning-brief / --evening-digest)",
     )
+    parser.add_argument(
+        "--vk-client-id",
+        default=None,
+        help="ID приложения VK ID (переопределяет VK_CLIENT_ID)",
+    )
+    parser.add_argument(
+        "--vk-redirect-uri",
+        default=None,
+        help="Redirect URI приложения VK ID (переопределяет VK_REDIRECT_URI)",
+    )
+    parser.add_argument(
+        "--vk-scope",
+        default=VK_DEFAULT_SCOPE,
+        help=f"Права доступа VK ID через пробел (по умолчанию: {VK_DEFAULT_SCOPE})",
+    )
+    parser.add_argument(
+        "--code-verifier",
+        default=None,
+        help="PKCE code_verifier для --vk-exchange (если не сохранён предыдущим шагом)",
+    )
+    parser.add_argument(
+        "--device-id",
+        default=None,
+        help="device_id для --vk-exchange (если не включён в redirect URL)",
+    )
 
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -88,6 +121,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--check-vk",
         action="store_true",
         help="Проверить токен ВКонтакте и доступ к целевому сообществу",
+    )
+    mode.add_argument(
+        "--vk-auth-url",
+        action="store_true",
+        help="Сгенерировать ссылку VK ID OAuth 2.1 (PKCE) для получения VK_REFRESH_TOKEN",
+    )
+    mode.add_argument(
+        "--vk-exchange",
+        nargs="?",
+        const="-",
+        default=None,
+        metavar="CALLBACK_URL",
+        help="Обменять redirect URL (или code) от VK ID на VK_REFRESH_TOKEN и VK_DEVICE_ID",
     )
     mode.add_argument(
         "--morning-brief",
@@ -135,30 +181,157 @@ def _cmd_check_telegram(token: str, channel_id: str, timeout: int, proxy_url: st
     return 0
 
 
-def _cmd_check_vk(
-    token: str | None,
-    group_id: str | None,
-    api_version: str,
-    timeout: int,
-    proxy_url: str | None,
-) -> int:
-    if not token or not group_id:
-        print("Не заданы VK_ACCESS_TOKEN и/или VK_GROUP_ID.", file=sys.stderr)
-        return 2
-    client = VKClient(
-        token,
-        group_id,
-        api_version=api_version,
-        timeout=timeout,
-        proxy_url=proxy_url,
+def _build_vk_client(settings: Settings, storage: NewsStorage | None = None) -> VKClient | None:
+    if not settings.vk_group_id:
+        return None
+    has_refresh = bool(settings.vk_client_id and settings.vk_refresh_token and settings.vk_device_id)
+    if not settings.vk_access_token and not has_refresh:
+        return None
+
+    token_manager = (
+        VKIDTokenManager(
+            client_id=settings.vk_client_id,
+            refresh_token=settings.vk_refresh_token,
+            device_id=settings.vk_device_id,
+            access_token=settings.vk_access_token,
+            storage=storage,
+            timeout=settings.http_timeout_seconds,
+            proxy_url=settings.proxy_url,
+        )
+        if has_refresh
+        else None
     )
+    return VKClient(
+        settings.vk_access_token,
+        settings.vk_group_id,
+        api_version=settings.vk_api_version,
+        timeout=settings.http_timeout_seconds,
+        proxy_url=settings.proxy_url,
+        token_manager=token_manager,
+    )
+
+
+def _cmd_check_vk(settings: Settings, storage: NewsStorage) -> int:
+    client = _build_vk_client(settings, storage)
+    if client is None:
+        print(
+            "Не задан VK_GROUP_ID и/или учётные данные ВК "
+            "(VK_CLIENT_ID + VK_REFRESH_TOKEN + VK_DEVICE_ID либо VK_ACCESS_TOKEN).",
+            file=sys.stderr,
+        )
+        return 2
     try:
         info = client.check_connection()
     except VKError as exc:
         print(f"Ошибка проверки ВКонтакте: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Сообщество ВК: {info.get('name', group_id)} (id={info.get('id')})")
+    print(f"Сообщество ВК: {info.get('name', settings.vk_group_id)} (id={info.get('id')})")
+    return 0
+
+
+def _cmd_vk_auth_url(
+    settings: Settings,
+    storage: NewsStorage,
+    *,
+    client_id: str | None,
+    redirect_uri: str | None,
+    scope: str,
+) -> int:
+    cid = (client_id or settings.vk_client_id or "").strip()
+    if not cid:
+        print("Укажите ID приложения через --vk-client-id <ID> или VK_CLIENT_ID в .env.", file=sys.stderr)
+        return 2
+
+    try:
+        payload = build_vkid_authorize_url(
+            cid,
+            redirect_uri=(redirect_uri or settings.vk_redirect_uri).strip(),
+            scope=scope,
+        )
+    except VKError as exc:
+        print(f"Ошибка генерации ссылки VK ID: {exc}", file=sys.stderr)
+        return 2
+
+    storage.set_state("vk_pkce_verifier", payload["code_verifier"])
+    storage.set_state("vk_pkce_state", payload["state"])
+    storage.set_state("vk_pkce_client_id", cid)
+    storage.set_state("vk_pkce_redirect_uri", payload["redirect_uri"])
+
+    print("1. Откройте эту ссылку в браузере и подтвердите доступ ВКонтакте:")
+    print(payload["url"])
+    print("")
+    print("2. После редиректа скопируйте полный URL из адресной строки и выполните:")
+    print('python -m voronezh_news_bot --vk-exchange "<ВСТАВЬТЕ_URL>"')
+    print("")
+    print(f"(Сохранено в БД: client_id={cid}, state={payload['state']})")
+    return 0
+
+
+def _cmd_vk_exchange(
+    settings: Settings,
+    storage: NewsStorage,
+    raw_callback: str,
+    *,
+    client_id: str | None,
+    redirect_uri: str | None,
+    code_verifier: str | None,
+    device_id: str | None,
+) -> int:
+    callback_text = raw_callback.strip()
+    if callback_text == "-":
+        callback_text = input("Вставьте полный URL из адресной строки браузера после входа в ВК: ").strip()
+
+    try:
+        parsed = parse_vkid_callback(callback_text)
+    except VKError as exc:
+        print(f"Ошибка разбора ссылки VK ID: {exc}", file=sys.stderr)
+        return 2
+
+    cid = (client_id or settings.vk_client_id or storage.get_state("vk_pkce_client_id") or "").strip()
+    ruri = (redirect_uri or storage.get_state("vk_pkce_redirect_uri") or settings.vk_redirect_uri).strip()
+    verifier = (code_verifier or storage.get_state("vk_pkce_verifier") or "").strip()
+    expected_state = storage.get_state("vk_pkce_state") or None
+    dev_id = (device_id or parsed.get("device_id") or settings.vk_device_id or "").strip()
+
+    if not cid or not verifier:
+        print(
+            "Не найден VK_CLIENT_ID или code_verifier. Сначала выполните --vk-auth-url "
+            "или передайте --vk-client-id и --code-verifier вручную.",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        tokens = exchange_vkid_code(
+            client_id=cid,
+            code=parsed["code"],
+            device_id=dev_id,
+            code_verifier=verifier,
+            redirect_uri=ruri,
+            state=parsed.get("state") or None,
+            expected_state=expected_state,
+            timeout=settings.http_timeout_seconds,
+            proxy_url=settings.proxy_url,
+        )
+    except VKError as exc:
+        print(f"Ошибка обмена кода VK ID: {exc}", file=sys.stderr)
+        return 1
+
+    storage.set_state("vk_pkce_verifier", "")
+    storage.set_state("vk_pkce_state", "")
+
+    refresh_tok = tokens.get("refresh_token") or ""
+    print("Готово! Добавьте эти значения в GitHub Secrets (или в .env):")
+    print(f"VK_CLIENT_ID={cid}")
+    if refresh_tok:
+        print(f"VK_REFRESH_TOKEN={refresh_tok}")
+    else:
+        print("# ВНИМАНИЕ: refresh_token не вернулся; используйте access_token только временно:")
+        print(f"VK_ACCESS_TOKEN={tokens['access_token']}")
+    print(f"VK_DEVICE_ID={dev_id}")
+    if tokens.get("scope"):
+        print(f"# Выданные права (scope): {tokens['scope']}")
     return 0
 
 
@@ -197,7 +370,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    need_telegram = not (args.dry_run or args.seed or args.check_sources or args.check_vk)
+    need_telegram = not (
+        args.dry_run
+        or args.seed
+        or args.check_sources
+        or args.check_vk
+        or args.vk_auth_url
+        or args.vk_exchange is not None
+    )
     try:
         settings = load_settings(args.env, require_telegram=need_telegram)
     except ValueError as exc:
@@ -229,17 +409,40 @@ def main(argv: list[str] | None = None) -> int:
             settings.proxy_url,
         )
 
+    storage = NewsStorage(settings.db_path)
+    if args.vk_auth_url:
+        try:
+            return _cmd_vk_auth_url(
+                settings,
+                storage,
+                client_id=args.vk_client_id,
+                redirect_uri=args.vk_redirect_uri,
+                scope=args.vk_scope,
+            )
+        finally:
+            storage.close()
+
+    if args.vk_exchange is not None:
+        try:
+            return _cmd_vk_exchange(
+                settings,
+                storage,
+                args.vk_exchange,
+                client_id=args.vk_client_id,
+                redirect_uri=args.vk_redirect_uri,
+                code_verifier=args.code_verifier,
+                device_id=args.device_id,
+            )
+        finally:
+            storage.close()
+
     if args.check_vk:
-        return _cmd_check_vk(
-            settings.vk_access_token,
-            settings.vk_group_id,
-            settings.vk_api_version,
-            settings.http_timeout_seconds,
-            settings.proxy_url,
-        )
+        try:
+            return _cmd_check_vk(settings, storage)
+        finally:
+            storage.close()
 
     sources = load_sources(settings.sources_path)
-    storage = NewsStorage(settings.db_path)
     fetcher = RSSFetcher(
         timeout=settings.http_timeout_seconds,
         retries=settings.http_retries,
@@ -254,17 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         if need_telegram
         else None
     )
-    vk = (
-        VKClient(
-            settings.vk_access_token,
-            settings.vk_group_id,
-            api_version=settings.vk_api_version,
-            timeout=settings.http_timeout_seconds,
-            proxy_url=settings.proxy_url,
-        )
-        if (settings.vk_access_token and settings.vk_group_id and not args.dry_run and not args.seed)
-        else None
-    )
+    vk = _build_vk_client(settings, storage) if (not args.dry_run and not args.seed) else None
     bot = VoronezhNewsBot(settings, sources, storage, fetcher, telegram, vk)
 
     try:

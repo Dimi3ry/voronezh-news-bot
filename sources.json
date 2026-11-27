@@ -54,5 +54,35 @@
     "enabled": true,
     "default_tag": "Воронеж",
     "priority": 7
+  },
+  {
+    "id": "voronezh_merya",
+    "name": "Мэрия Воронежа",
+    "url": "https://voronezh-city.gosuslugi.ru/dlya-zhiteley/novosti-i-reportazhi/",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 8,
+    "kind": "html_gosweb",
+    "assume_voronezh": true
+  },
+  {
+    "id": "rvk_voronezh",
+    "name": "РВК-Воронеж",
+    "url": "https://voronezh.rosvodokanal.ru/pressroom/news/",
+    "enabled": true,
+    "default_tag": "ЖКХ",
+    "priority": 9,
+    "kind": "html_rvk",
+    "assume_voronezh": true
+  },
+  {
+    "id": "rirenergy_voronezh",
+    "name": "РИР Энерго Воронеж",
+    "url": "https://voronezh.rirenergy.ru/press/news/",
+    "enabled": true,
+    "default_tag": "ЖКХ",
+    "priority": 10,
+    "kind": "html_rirenergy",
+    "assume_voronezh": true
   }
 ]

@@ -1,0 +1,141 @@
+"""Тесты утренней сводки, вечернего дайджеста и расписания рубрик."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from datetime import datetime, time, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from voronezh_news_bot.bot import VoronezhNewsBot
+from voronezh_news_bot.config import Settings
+from voronezh_news_bot.digest import (
+    WeatherSummary,
+    build_evening_digest,
+    build_morning_brief,
+    is_evening_digest_window,
+    is_morning_brief_window,
+)
+from voronezh_news_bot.models import FeedSource, NewsItem
+from voronezh_news_bot.storage import NewsStorage
+
+
+class _EmptyFetcher:
+    def fetch_all(self, sources):
+        return [], {s.id: [] for s in sources if s.enabled}, {}
+
+
+class _FakeTelegram:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+
+    def send_message(self, chat_id, text, **kwargs) -> int:
+        self.sent.append((str(chat_id), text))
+        return len(self.sent)
+
+
+class DigestTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / "digest.db"
+        self.storage = NewsStorage(self.db_path)
+
+    def tearDown(self) -> None:
+        self.storage.close()
+        self.tmpdir.cleanup()
+
+    def test_build_morning_brief_with_ice_and_wind_warnings(self) -> None:
+        weather = WeatherSummary(
+            temp_now=-2,
+            feels_like=-7,
+            temp_min=-5,
+            temp_max=1,
+            wind_max_ms=15,
+            precip_prob=75,
+            weather_code=71,
+        )
+        text = build_morning_brief(weather) or ""
+        self.assertIn("Доброе утро, Воронеж!", text)
+        self.assertIn("-5°", text)
+        self.assertIn("+1°", text)
+        self.assertIn("гололёд", text)
+        self.assertIn("сильный ветер", text)
+        self.assertIn("#Погода", text)
+
+    def test_build_evening_digest_dedups_and_orders_by_importance(self) -> None:
+        self.storage.record_item(
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА",
+                title="В Воронеже обновили светофоры на Плехановской",
+                url="https://example.org/1",
+                canonical_url="https://example.org/1",
+                guid="1",
+                importance_score=3,
+            ),
+            posted=True,
+            telegram_message_id=1,
+        )
+        self.storage.record_item(
+            NewsItem(
+                source_id="moe",
+                source_name="МОЁ",
+                title="В Воронеже отключили отопление на улице Минской",
+                url="https://example.org/2",
+                canonical_url="https://example.org/2",
+                guid="2",
+                importance_score=7,
+            ),
+            posted=True,
+            telegram_message_id=2,
+        )
+        digest = build_evening_digest(self.storage) or ""
+        self.assertIn("Воронеж. Главное за день", digest)
+        self.assertIn("#ИтогиДня", digest)
+        self.assertLess(
+            digest.index("отключили отопление"),
+            digest.index("обновили светофоры"),
+        )
+
+    def test_windows_and_once_per_day_guard(self) -> None:
+        self.assertTrue(is_morning_brief_window(time(7, 30)))
+        self.assertFalse(is_morning_brief_window(time(12, 0)))
+        self.assertTrue(is_evening_digest_window(time(21, 15)))
+        self.assertFalse(is_evening_digest_window(time(19, 0)))
+
+        settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@vrn_test",
+            enable_morning_brief=True,
+            enable_evening_digest=False,
+            db_path=self.db_path,
+        )
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            settings,
+            [FeedSource(id="riavrn", name="РИА", url="https://riavrn.ru/rss/")],
+            self.storage,
+            _EmptyFetcher(),
+            tg,
+        )
+        morning_utc = datetime(2026, 11, 27, 4, 45, tzinfo=timezone.utc)  # 07:45 МСК
+        weather = WeatherSummary(
+            temp_now=0,
+            feels_like=-3,
+            temp_min=-2,
+            temp_max=3,
+            wind_max_ms=5,
+            precip_prob=10,
+            weather_code=2,
+        )
+        with patch("voronezh_news_bot.bot.fetch_voronezh_weather", return_value=weather):
+            bot.maybe_send_scheduled_rubrics(now_utc=morning_utc)
+            bot.maybe_send_scheduled_rubrics(now_utc=morning_utc)
+
+        self.assertEqual(len(tg.sent), 1)
+        self.assertIn("Доброе утро, Воронеж!", tg.sent[0][1])
+
+
+if __name__ == "__main__":
+    unittest.main()

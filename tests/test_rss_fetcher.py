@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
+
+import requests
 
 from voronezh_news_bot.models import FeedSource
-from voronezh_news_bot.rss_fetcher import parse_feed_xml
+from voronezh_news_bot.rss_fetcher import RSSFetcher, parse_feed_xml
 
 
 class RSSFetcherTests(unittest.TestCase):
@@ -88,6 +91,38 @@ class RSSFetcherTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].url, "https://example.org/news/1")
         self.assertEqual(items[0].categories, ["Образование"])
+
+    def test_fetch_source_retries_on_timeout(self) -> None:
+        class _RetryResp:
+            status_code = 200
+            headers = {}
+            content = (
+                b"<rss version='2.0'><channel><item><title>T</title>"
+                b"<link>https://x.test/1</link></item></channel></rss>"
+            )
+
+            def raise_for_status(self) -> None:
+                return None
+
+        class _RetrySession:
+            def __init__(self) -> None:
+                self.headers = {}
+                self.proxies = {}
+                self.calls = 0
+
+            def get(self, url, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    raise requests.ReadTimeout("timed out")
+                return _RetryResp()
+
+        sess = _RetrySession()
+        fetcher = RSSFetcher(timeout=28, retries=2, session=sess)
+        with patch("voronezh_news_bot.rss_fetcher.time.sleep") as sleep_mock:
+            items = fetcher.fetch_source(self.source)
+        self.assertEqual(sess.calls, 2)
+        self.assertEqual(len(items), 1)
+        sleep_mock.assert_called_once()
 
 
 if __name__ == "__main__":

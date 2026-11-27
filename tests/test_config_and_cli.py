@@ -48,6 +48,10 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertFalse(settings.send_images)
                 self.assertFalse(settings.include_source)
                 self.assertFalse(settings.include_timestamp)
+                self.assertTrue(settings.enable_morning_brief)
+                self.assertTrue(settings.enable_evening_digest)
+                self.assertEqual(settings.http_timeout_seconds, 28)
+                self.assertEqual(settings.http_retries, 2)
 
     def test_load_settings_rejects_placeholder_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

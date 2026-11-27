@@ -56,16 +56,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Включить подробное логирование (DEBUG)",
     )
 
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Не отправлять сообщения в Telegram и не изменять БД (работает и с --morning-brief / --evening-digest)",
+    )
+
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--once",
         action="store_true",
         help="Выполнить один цикл проверки и публикации, затем выйти",
-    )
-    mode.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Проверить ленты и показать посты в консоли без отправки в Telegram и без записи в БД",
     )
     mode.add_argument(
         "--seed",
@@ -75,19 +76,29 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--check-sources",
         action="store_true",
-        help="Проверить доступность всех настроенных RSS-лент",
+        help="Проверить доступность всех настроенных лент и сайтов",
     )
     mode.add_argument(
         "--check-telegram",
         action="store_true",
         help="Проверить токен бота и доступ к целевому Telegram-каналу",
     )
+    mode.add_argument(
+        "--morning-brief",
+        action="store_true",
+        help="Сформировать и отправить утреннюю погодную сводку Воронежа",
+    )
+    mode.add_argument(
+        "--evening-digest",
+        action="store_true",
+        help="Сформировать и отправить вечерний дайджест «Главное за день»",
+    )
     return parser
 
 
-def _cmd_check_sources(sources_path: Path, timeout: int, proxy_url: str | None) -> int:
+def _cmd_check_sources(sources_path: Path, timeout: int, retries: int, proxy_url: str | None) -> int:
     sources = load_sources(sources_path)
-    fetcher = RSSFetcher(timeout=timeout, proxy_url=proxy_url)
+    fetcher = RSSFetcher(timeout=timeout, retries=retries, proxy_url=proxy_url)
     _, by_source, errors = fetcher.fetch_all(sources)
 
     print(f"Проверка источников ({len(sources)}):")
@@ -140,7 +151,10 @@ def _cmd_dry_run(bot: VoronezhNewsBot) -> int:
             include_timestamp=bot.settings.include_timestamp,
         )
         reasons = ", ".join(item.importance_reasons) or "нет"
-        print(f"[{idx}] score={item.importance_score:+d} ({reasons}) | image={item.image_url or 'нет'}")
+        print(
+            f"[{idx}] urgent={item.is_urgent} | score={item.importance_score:+d} ({reasons}) "
+            f"| image={item.image_url or 'нет'}"
+        )
         print(rendered)
         print("-" * 60)
     return 0
@@ -170,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_check_sources(
             settings.sources_path,
             settings.http_timeout_seconds,
+            settings.http_retries,
             settings.proxy_url,
         )
 
@@ -183,7 +198,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sources = load_sources(settings.sources_path)
     storage = NewsStorage(settings.db_path)
-    fetcher = RSSFetcher(timeout=settings.http_timeout_seconds, proxy_url=settings.proxy_url)
+    fetcher = RSSFetcher(
+        timeout=settings.http_timeout_seconds,
+        retries=settings.http_retries,
+        proxy_url=settings.proxy_url,
+    )
     telegram = (
         TelegramClient(
             settings.telegram_bot_token,
@@ -196,6 +215,16 @@ def main(argv: list[str] | None = None) -> int:
     bot = VoronezhNewsBot(settings, sources, storage, fetcher, telegram)
 
     try:
+        if args.morning_brief:
+            text = bot.send_morning_brief(dry_run=args.dry_run)
+            print(text or "Не удалось сформировать утреннюю сводку.")
+            return 0 if text else 1
+
+        if args.evening_digest:
+            text = bot.send_evening_digest(dry_run=args.dry_run)
+            print(text or "Недостаточно новостей за сегодня для вечернего дайджеста.")
+            return 0
+
         if args.dry_run:
             return _cmd_dry_run(bot)
 

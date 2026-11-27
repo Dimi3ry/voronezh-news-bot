@@ -153,9 +153,12 @@ _IMPORTANCE_POSITIVE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
         4,
         re.compile(
             r"без\s+(?:отоплен\w*|воды|света|тепла|газа|электричеств\w*)|"
-            r"отключ\w*\s+(?:отоплен\w*|вод\w*|свет\w*|тепл\w*|газ\w*|электричеств\w*)|"
-            r"коммунальн\w*\s+авари\w*|прорыв\w*\s+труб|аварийн\w*\s+(?:дом|состоян)|"
-            r"капремонт\w*"
+            r"отключ\w*\s+(?:холодн\w*\s+|горяч\w*\s+)?"
+            r"(?:отоплен\w*|вод\w*|свет\w*|тепл\w*|газ\w*|электричеств\w*|гвс)|"
+            r"ограничен\w*\s+(?:подачи\s+)?(?:холодн\w*\s+|горяч\w*\s+)?"
+            r"(?:водоснабж\w*|теплоснабж\w*|вод\w*)|"
+            r"коммунальн\w*\s+авари\w*|прорыв\w*\s+труб|утечк\w*\s+на\s+(?:водовод|теплосет)|"
+            r"аварийн\w*\s+(?:дом|состоян|работ\w*\s+на\s+(?:водовод|сет))|капремонт\w*"
         ),
     ),
     (
@@ -371,6 +374,7 @@ def is_voronezh_relevant(
     scope: str = "city",
     include_keywords: tuple[str, ...] = (),
     exclude_keywords: tuple[str, ...] = (),
+    assume_voronezh: bool = False,
 ) -> bool:
     """Проверяет соответствие новости заданному охвату (city/region/all) и ключевым словам."""
     cats = " ".join(categories or [])
@@ -385,7 +389,7 @@ def is_voronezh_relevant(
         if not any(_fold_yo(kw) in combined for kw in include_keywords):
             return False
 
-    if scope == "all":
+    if scope == "all" or assume_voronezh:
         return True
 
     has_city_signal = any(pat.search(headline_and_lead) for pat in _CITY_EXPLICIT_PATTERNS) or bool(
@@ -484,6 +488,64 @@ def build_hashtags(categories: list[str], default_tag: str = "Воронеж") -
             break
         _add(cat)
     return tags[:3]
+
+
+_URGENT_PATTERN = re.compile(
+    r"\b(?:бпла|беспилот\w*|ракетн\w*\s+опасност\w*|сирен\w*|эвакуац\w*|пожар\w*|взрыв\w*|обруш\w*)\b|"
+    r"угроз\w*\s+(?:непосредственного\s+)?удара|опасность\s+атаки|"
+    r"без\s+(?:отоплен\w*|воды|света|тепла|газа|электричеств\w*)|"
+    r"отключ\w*\s+(?:холодн\w*\s+|горяч\w*\s+)?(?:отоплен\w*|вод\w*|свет\w*|тепл\w*|газ\w*|гвс)|"
+    r"ограничен\w*\s+(?:подачи\s+)?(?:холодн\w*\s+|горяч\w*\s+)?(?:водоснабж\w*|теплоснабж\w*|вод\w*)|"
+    r"коммунальн\w*\s+авари\w*|прорыв\w*\s+труб|"
+    r"\bперекроют\s+движен|\bперекрыти\w*\s+движен|закроют\s+проезд|отмен\w*\s+электрич\w*|"
+    r"пропа\w+\s+без\s+вести|поиски\s+пропав"
+)
+
+_BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?:подробност[ией]*|подробнее)\s*(?:—|-|:)?\s*(?:читайте|смотрите|узнайте|в\s+материале|на\s+сайте).*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"читайте\s+(?:также|подробнее|в\s+нашем|в\s+телеграм|в\s+telegram).*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"подписывайтесь\s+на\s+наш.*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:как|об\s+этом)\s+(?:ранее\s+)?(?:сообщал[аио]?|рассказал[аио]?|переда[её]т|пишет)\s+"
+        r"(?:«?(?:риа\s*«?воронеж»?|мо[её]!(?:\s*online)?|вести\s*воронеж|горком\s*36|"
+        r"tv\s*губерния|тв\s*губерния|абирег|коммуна)»?|"
+        r"(?:корреспондент|портал|издание|телеканал)\b[^,.!?]*)[,.!?]?\s*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\s*(?:фото|видео)\s*:\s*(?:соцсети|архив|предоставлено|читател\w*|риа\s*воронеж|горком36|мо[её]!)?[^.!?]*$",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\s*\b(?:12|16|18)\+\s*$"),
+)
+
+
+def clean_media_boilerplate(text: str) -> str:
+    """Вырезает шаблонные фразы СМИ и приписки со ссылками на источники."""
+    cleaned = text.strip()
+    if not cleaned:
+        return ""
+    for pat in _BOILERPLATE_PATTERNS:
+        cleaned = pat.sub("", cleaned).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,—-•")
+    if cleaned and cleaned[0].islower():
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
+
+
+def is_urgent_news(title: str, summary: str = "") -> bool:
+    """Определяет критически важные городские новости для пометки ⚡️ СРОЧНО."""
+    folded = _fold_yo(f"{title}\n{summary}")
+    return bool(_URGENT_PATTERN.search(folded))
 
 
 def score_news_importance(
@@ -587,22 +649,33 @@ def format_telegram_post(
     def _join_sections(*parts: str) -> str:
         return "\n\n".join(part for part in parts if part)
 
-    # Сначала формируем заголовок (не более 260 символов, если весь пост короткий)
+    # Сначала формируем заголовок (с плашкой ⚡️ СРОЧНО для критических новостей)
     raw_title = item.title.strip()
-    escaped_title = html.escape(raw_title, quote=False)
-    header = f"{emoji} <b>{escaped_title}</b>"
+    if item.is_urgent:
+        prefix = "⚡️ <b>СРОЧНО • "
+        header = f"{prefix}{html.escape(raw_title, quote=False)}</b>"
+        min_overhead = len(f"{prefix}</b>")
+    else:
+        header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
+        min_overhead = len(f"{emoji} <b></b>")
 
     # Если заголовок + подвал не помещаются в лимит, подрезаем заголовок до экранирования
     footer_sep = f"\n\n{footer}" if footer else ""
-    min_overhead = len(f"{emoji} <b></b>{footer_sep}")
+    min_overhead += len(footer_sep)
     if len(_join_sections(header, footer)) > max_length:
         avail_title = max(20, max_length - min_overhead - 16)
         raw_title = truncate_text(raw_title, avail_title)
-        header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
+        if item.is_urgent:
+            header = f"⚡️ <b>СРОЧНО • {html.escape(raw_title, quote=False)}</b>"
+        else:
+            header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
         return _join_sections(header, footer)[:max_length]
 
     summary_clean = item.summary.strip()
+    if not include_source and summary_clean:
+        summary_clean = clean_media_boilerplate(summary_clean)
     if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
+        summary_clean = ""
         summary_clean = ""
 
     if not summary_clean:

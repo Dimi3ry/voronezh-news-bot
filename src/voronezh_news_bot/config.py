@@ -66,6 +66,36 @@ DEFAULT_SOURCES: tuple[FeedSource, ...] = (
         default_tag="Воронеж",
         priority=7,
     ),
+    FeedSource(
+        id="voronezh_merya",
+        name="Мэрия Воронежа",
+        url="https://voronezh-city.gosuslugi.ru/dlya-zhiteley/novosti-i-reportazhi/",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=8,
+        kind="html_gosweb",
+        assume_voronezh=True,
+    ),
+    FeedSource(
+        id="rvk_voronezh",
+        name="РВК-Воронеж",
+        url="https://voronezh.rosvodokanal.ru/pressroom/news/",
+        enabled=True,
+        default_tag="ЖКХ",
+        priority=9,
+        kind="html_rvk",
+        assume_voronezh=True,
+    ),
+    FeedSource(
+        id="rirenergy_voronezh",
+        name="РИР Энерго Воронеж",
+        url="https://voronezh.rirenergy.ru/press/news/",
+        enabled=True,
+        default_tag="ЖКХ",
+        priority=10,
+        kind="html_rirenergy",
+        assume_voronezh=True,
+    ),
 )
 
 VALID_SCOPES = frozenset({"city", "region", "all"})
@@ -154,11 +184,14 @@ class Settings:
     send_images: bool = True
     include_source: bool = False
     include_timestamp: bool = False
+    enable_morning_brief: bool = True
+    enable_evening_digest: bool = True
     disable_notification: bool = False
     timezone: str = "Europe/Moscow"
     db_path: Path = Path("data/news_bot.db")
     sources_path: Path = Path("sources.json")
-    http_timeout_seconds: int = 15
+    http_timeout_seconds: int = 28
+    http_retries: int = 2
     proxy_url: str | None = None
     log_level: str = "INFO"
 
@@ -224,11 +257,14 @@ def load_settings(
         send_images=_parse_bool(os.environ.get("SEND_IMAGES"), True),
         include_source=_parse_bool(os.environ.get("INCLUDE_SOURCE"), False),
         include_timestamp=_parse_bool(os.environ.get("INCLUDE_TIMESTAMP"), False),
+        enable_morning_brief=_parse_bool(os.environ.get("ENABLE_MORNING_BRIEF"), True),
+        enable_evening_digest=_parse_bool(os.environ.get("ENABLE_EVENING_DIGEST"), True),
         disable_notification=_parse_bool(os.environ.get("DISABLE_NOTIFICATION"), False),
         timezone=os.environ.get("TIMEZONE", "Europe/Moscow").strip() or "Europe/Moscow",
         db_path=Path(os.environ.get("DB_PATH", "data/news_bot.db").strip() or "data/news_bot.db"),
         sources_path=Path(os.environ.get("SOURCES_PATH", "sources.json").strip() or "sources.json"),
-        http_timeout_seconds=max(3, int(os.environ.get("HTTP_TIMEOUT_SECONDS", "15"))),
+        http_timeout_seconds=max(3, int(os.environ.get("HTTP_TIMEOUT_SECONDS", "28"))),
+        http_retries=max(0, int(os.environ.get("HTTP_RETRIES", "2"))),
         proxy_url=proxy,
         log_level=os.environ.get("LOG_LEVEL", "INFO").strip().upper() or "INFO",
     )
@@ -255,6 +291,8 @@ def load_sources(sources_path: Path | None = None) -> list[FeedSource]:
                 enabled=bool(entry.get("enabled", True)),
                 default_tag=str(entry.get("default_tag", "Воронеж")).strip() or "Воронеж",
                 priority=int(entry.get("priority", 10)),
+                kind=str(entry.get("kind", "rss")).strip() or "rss",
+                assume_voronezh=bool(entry.get("assume_voronezh", False)),
             )
         )
     sources.sort(key=lambda item: item.priority)

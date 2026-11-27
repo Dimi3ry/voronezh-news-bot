@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -11,6 +12,7 @@ from xml.etree.ElementTree import Element
 import defusedxml.ElementTree as DET
 import requests
 
+from .html_scrapers import enrich_item_summary, parse_html_source
 from .models import FeedSource, NewsItem
 from .text_utils import (
     encode_media_url,
@@ -205,16 +207,18 @@ def parse_feed_xml(xml_bytes: bytes, source: FeedSource) -> list[NewsItem]:
 
 
 class RSSFetcher:
-    """HTTP-клиент для параллельного получения и парсинга RSS-лент."""
+    """HTTP-клиент для параллельного получения и парсинга RSS/HTML-источников."""
 
     def __init__(
         self,
         *,
-        timeout: int = 15,
+        timeout: int = 28,
+        retries: int = 2,
         proxy_url: str | None = None,
         session: requests.Session | None = None,
     ) -> None:
         self.timeout = timeout
+        self.retries = retries
         self._session = session or requests.Session()
         self._session.headers.setdefault("User-Agent", DEFAULT_USER_AGENT)
         if proxy_url and session is None:
@@ -222,7 +226,7 @@ class RSSFetcher:
         self._cache_headers: dict[str, dict[str, str]] = {}
 
     def fetch_source(self, source: FeedSource) -> list[NewsItem]:
-        """Загружает и парсит один источник новостей."""
+        """Загружает и парсит один источник новостей с повторами при таймаутах."""
         req_headers: dict[str, str] = {}
         cached = self._cache_headers.get(source.url)
         if cached:
@@ -231,11 +235,37 @@ class RSSFetcher:
             if cached.get("last_modified"):
                 req_headers["If-Modified-Since"] = cached["last_modified"]
 
-        response = self._session.get(source.url, headers=req_headers, timeout=self.timeout)
-        if response.status_code == 304:
-            logger.debug("Источник %s не изменился (HTTP 304)", source.id)
-            return []
-        response.raise_for_status()
+        response: requests.Response | None = None
+        last_exc: Exception | None = None
+        attempts = max(1, self.retries + 1)
+
+        for attempt in range(1, attempts + 1):
+            try:
+                response = self._session.get(source.url, headers=req_headers, timeout=self.timeout)
+                if response.status_code == 304:
+                    logger.debug("Источник %s не изменился (HTTP 304)", source.id)
+                    return []
+                if response.status_code >= 500 and attempt < attempts:
+                    time.sleep(1.5 * attempt)
+                    continue
+                response.raise_for_status()
+                break
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                last_exc = exc
+                if attempt < attempts:
+                    logger.debug(
+                        "Повтор запроса %s (попытка %s/%s): %s",
+                        source.id,
+                        attempt + 1,
+                        attempts,
+                        exc,
+                    )
+                    time.sleep(1.5 * attempt)
+                    continue
+                raise
+
+        if response is None:
+            raise RuntimeError(f"Не удалось получить {source.url}: {last_exc}")
 
         etag = response.headers.get("ETag")
         last_modified = response.headers.get("Last-Modified")
@@ -245,7 +275,13 @@ class RSSFetcher:
                 "last_modified": last_modified or "",
             }
 
+        if source.kind != "rss":
+            return parse_html_source(response.content, source)
         return parse_feed_xml(response.content, source)
+
+    def enrich_summary(self, item: NewsItem) -> None:
+        """При необходимости догружает краткое описание со страницы HTML-источника."""
+        enrich_item_summary(self._session, item, timeout=self.timeout)
 
     def fetch_all(
         self,

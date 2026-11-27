@@ -16,6 +16,8 @@ class FeedSource:
     enabled: bool = True
     default_tag: str = "Воронеж"
     priority: int = 10
+    kind: str = "rss"
+    assume_voronezh: bool = False
 
 
 @dataclass(slots=True)
@@ -36,6 +38,7 @@ class NewsItem:
     default_tag: str = "Воронеж"
     importance_score: int = 0
     importance_reasons: list[str] = field(default_factory=list)
+    is_urgent: bool = False
 
     @property
     def dedup_key(self) -> str:

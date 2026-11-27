@@ -39,7 +39,8 @@ class NewsStorage:
                     published_at TEXT,
                     created_at TEXT NOT NULL,
                     posted INTEGER NOT NULL DEFAULT 0,
-                    telegram_message_id INTEGER
+                    telegram_message_id INTEGER,
+                    importance_score INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_seen_canonical ON seen_items(canonical_url);
                 CREATE INDEX IF NOT EXISTS idx_seen_guid ON seen_items(source_id, guid);
@@ -61,6 +62,14 @@ class NewsStorage:
                 );
                 """
             )
+            cols = {
+                str(row["name"])
+                for row in self._conn.execute("PRAGMA table_info(seen_items)").fetchall()
+            }
+            if "importance_score" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE seen_items ADD COLUMN importance_score INTEGER NOT NULL DEFAULT 0"
+                )
             self._conn.commit()
 
     def close(self) -> None:
@@ -70,6 +79,12 @@ class NewsStorage:
             except sqlite3.Error:
                 pass
             self._conn.close()
+
+    def get_state(self, key: str, default: str | None = None) -> str | None:
+        return self._get_state(key, default)
+
+    def set_state(self, key: str, value: str) -> None:
+        self._set_state(key, value)
 
     def _get_state(self, key: str, default: str | None = None) -> str | None:
         with self._lock:
@@ -141,6 +156,22 @@ class NewsStorage:
             ).fetchall()
             return [str(r["title"]) for r in rows]
 
+    def get_posted_since(self, hours: int = 20, limit: int = 30) -> list[dict[str, Any]]:
+        """Возвращает опубликованные новости за последние N часов для вечернего дайджеста."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT title, importance_score, created_at
+                FROM seen_items
+                WHERE posted = 1 AND created_at >= ?
+                ORDER BY importance_score DESC, id DESC
+                LIMIT ?
+                """,
+                (cutoff, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def record_item(
         self,
         item: NewsItem,
@@ -156,11 +187,12 @@ class NewsStorage:
                 """
                 INSERT INTO seen_items(
                     dedup_key, canonical_url, guid, source_id, title,
-                    published_at, created_at, posted, telegram_message_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    published_at, created_at, posted, telegram_message_id, importance_score
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(dedup_key) DO UPDATE SET
                     posted = MAX(seen_items.posted, excluded.posted),
-                    telegram_message_id = COALESCE(excluded.telegram_message_id, seen_items.telegram_message_id)
+                    telegram_message_id = COALESCE(excluded.telegram_message_id, seen_items.telegram_message_id),
+                    importance_score = MAX(seen_items.importance_score, excluded.importance_score)
                 """,
                 (
                     item.dedup_key,
@@ -172,6 +204,7 @@ class NewsStorage:
                     now_iso,
                     1 if posted else 0,
                     telegram_message_id,
+                    item.importance_score,
                 ),
             )
             if posted:

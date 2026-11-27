@@ -9,11 +9,24 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .config import Settings
+from .digest import (
+    build_evening_digest,
+    build_morning_brief,
+    fetch_voronezh_weather,
+    is_evening_digest_window,
+    is_morning_brief_window,
+    local_today_str,
+)
 from .models import CycleReport, FeedSource, NewsItem
 from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
-from .text_utils import is_voronezh_relevant, score_news_importance, titles_are_similar
+from .text_utils import (
+    is_urgent_news,
+    is_voronezh_relevant,
+    score_news_importance,
+    titles_are_similar,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +91,7 @@ class VoronezhNewsBot:
 
         now = datetime.now(timezone.utc)
         epoch = datetime.fromtimestamp(0, tz=timezone.utc)
+        source_map = {src.id: src for src in self.sources}
         fresh_relevant: list[NewsItem] = []
 
         for item in all_items:
@@ -93,6 +107,7 @@ class VoronezhNewsBot:
                 report.stale_skipped += 1
                 continue
 
+            src_cfg = source_map.get(item.source_id)
             if not is_voronezh_relevant(
                 item.title,
                 item.summary,
@@ -101,6 +116,7 @@ class VoronezhNewsBot:
                 scope=self.settings.voronezh_scope,
                 include_keywords=self.settings.include_keywords,
                 exclude_keywords=self.settings.exclude_keywords,
+                assume_voronezh=src_cfg.assume_voronezh if src_cfg else False,
             ):
                 report.filtered_out += 1
                 continue
@@ -201,6 +217,10 @@ class VoronezhNewsBot:
             if stop_event is not None and stop_event.is_set():
                 break
 
+            if not item.summary and hasattr(self.fetcher, "enrich_summary"):
+                self.fetcher.enrich_summary(item)
+            item.is_urgent = is_urgent_news(item.title, item.summary)
+
             if dry_run:
                 report.posted += 1
                 report.posted_titles.append(item.title)
@@ -242,8 +262,78 @@ class VoronezhNewsBot:
         if not dry_run:
             self.storage.mark_initialized()
             self.storage.set_last_poll(self._report_summary(report))
+            self.maybe_send_scheduled_rubrics(now_utc=now)
 
         return report
+
+    def send_morning_brief(self, *, dry_run: bool = False) -> str | None:
+        """Формирует и (если не dry_run) отправляет утреннюю сводку погоды Воронежа."""
+        weather = fetch_voronezh_weather(
+            timeout=self.settings.http_timeout_seconds,
+            proxy_url=self.settings.proxy_url,
+        )
+        text = build_morning_brief(weather)
+        if not text:
+            return None
+        if dry_run:
+            return text
+        if self.telegram is None:
+            raise RuntimeError("TelegramClient не настроен для отправки утренней сводки")
+        self.telegram.send_message(
+            self.settings.telegram_channel_id,
+            text,
+            disable_web_page_preview=True,
+            disable_notification=self.settings.disable_notification,
+        )
+        today_str, _ = local_today_str(self.settings.timezone)
+        self.storage.set_state("last_morning_brief_date", today_str)
+        logger.info("Опубликована утренняя сводка Воронежа (%s)", today_str)
+        return text
+
+    def send_evening_digest(self, *, dry_run: bool = False) -> str | None:
+        """Формирует и (если не dry_run) отправляет вечерний дайджест «Главное за день»."""
+        text = build_evening_digest(self.storage)
+        if not text:
+            return None
+        if dry_run:
+            return text
+        if self.telegram is None:
+            raise RuntimeError("TelegramClient не настроен для отправки вечернего дайджеста")
+        self.telegram.send_message(
+            self.settings.telegram_channel_id,
+            text,
+            disable_web_page_preview=True,
+            disable_notification=self.settings.disable_notification,
+        )
+        today_str, _ = local_today_str(self.settings.timezone)
+        self.storage.set_state("last_evening_digest_date", today_str)
+        logger.info("Опубликован вечерний дайджест Воронежа (%s)", today_str)
+        return text
+
+    def maybe_send_scheduled_rubrics(self, *, now_utc: datetime | None = None) -> None:
+        """Отправляет утреннюю сводку или вечерний дайджест один раз в день в нужное время."""
+        if self.telegram is None:
+            return
+        today_str, local_t = local_today_str(self.settings.timezone, now_utc)
+        if (
+            self.settings.enable_morning_brief
+            and is_morning_brief_window(local_t)
+            and self.storage.get_state("last_morning_brief_date") != today_str
+        ):
+            try:
+                self.send_morning_brief(dry_run=False)
+            except Exception as exc:
+                logger.warning("Ошибка отправки утренней сводки: %s", exc)
+
+        if (
+            self.settings.enable_evening_digest
+            and is_evening_digest_window(local_t)
+            and self.storage.get_state("last_evening_digest_date") != today_str
+        ):
+            try:
+                self.send_evening_digest(dry_run=False)
+            except Exception as exc:
+                logger.warning("Ошибка отправки вечернего дайджеста: %s", exc)
 
     def _report_summary(self, report: CycleReport) -> dict[str, int | bool]:
         return {

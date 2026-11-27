@@ -7,9 +7,11 @@ from datetime import datetime, timezone
 
 from voronezh_news_bot.models import NewsItem
 from voronezh_news_bot.text_utils import (
+    clean_media_boilerplate,
     encode_media_url,
     extract_first_image_url,
     format_telegram_post,
+    is_urgent_news,
     is_voronezh_relevant,
     normalize_url,
     score_news_importance,
@@ -136,6 +138,32 @@ class TextUtilsTests(unittest.TestCase):
         self.assertLess(fluff_cat, 2)
         self.assertGreaterEqual(cluster_boost, 3)
         self.assertIn("+3:2 СМИ", reasons)
+
+    def test_clean_media_boilerplate_and_urgent_badge(self) -> None:
+        raw_summary = (
+            "Как ранее сообщало РИА «Воронеж», движение перекроют с 10 утра. "
+            "Подробности — в материале на сайте. 16+"
+        )
+        cleaned = clean_media_boilerplate(raw_summary)
+        self.assertEqual(cleaned, "Движение перекроют с 10 утра.")
+
+        urgent = is_urgent_news("В Воронеже отключили отопление в 15 домах")
+        self.assertTrue(urgent)
+        self.assertFalse(is_urgent_news("В Воронеже открылся книжный клуб"))
+
+        item = NewsItem(
+            source_id="rvk_voronezh",
+            source_name="РВК-Воронеж",
+            title="В Воронеже отключили холодную воду на Ленинском проспекте",
+            url="https://voronezh.rosvodokanal.ru/pressroom/news/1/",
+            canonical_url="https://voronezh.rosvodokanal.ru/pressroom/news/1",
+            guid="1",
+            summary="Аварийные работы продлятся до вечера. Подробнее читайте на нашем сайте.",
+            is_urgent=True,
+        )
+        post = format_telegram_post(item)
+        self.assertTrue(post.startswith("⚡️ <b>СРОЧНО • "))
+        self.assertNotIn("Подробнее читайте", post)
 
 
 if __name__ == "__main__":

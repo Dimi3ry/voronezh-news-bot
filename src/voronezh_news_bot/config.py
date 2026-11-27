@@ -142,6 +142,7 @@ class Settings:
     enable_admin_commands: bool = True
     poll_interval_seconds: int = 600
     voronezh_scope: str = "city"
+    min_importance_score: int = 2
     include_keywords: tuple[str, ...] = ()
     exclude_keywords: tuple[str, ...] = ("гороскоп", "реклама", "erid")
     dedup_similarity_threshold: float = 0.62
@@ -211,6 +212,7 @@ def load_settings(
         enable_admin_commands=_parse_bool(os.environ.get("ENABLE_ADMIN_COMMANDS"), True),
         poll_interval_seconds=poll_interval,
         voronezh_scope=scope,
+        min_importance_score=max(0, int(os.environ.get("MIN_IMPORTANCE_SCORE", "2"))),
         include_keywords=_parse_csv(os.environ.get("INCLUDE_KEYWORDS")),
         exclude_keywords=exclude_keywords,
         dedup_similarity_threshold=dedup_threshold,

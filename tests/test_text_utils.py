@@ -12,6 +12,7 @@ from voronezh_news_bot.text_utils import (
     format_telegram_post,
     is_voronezh_relevant,
     normalize_url,
+    score_news_importance,
     strip_html,
     titles_are_similar,
 )
@@ -106,6 +107,35 @@ class TextUtilsTests(unittest.TestCase):
         self.assertIn("РИА &lt;Воронеж&gt;", caption_with_src)
         self.assertIn("https://riavrn.ru/news/1?a=1&amp;b=2", caption_with_src)
         self.assertIn("26.11.2026 21:00", caption_with_src)
+
+    def test_score_news_importance_separates_important_from_fluff(self) -> None:
+        outage_score, _ = score_news_importance(
+            "В Воронеже пятиэтажка на улице Минской осталась без отопления"
+        )
+        closure_score, _ = score_news_importance(
+            "В Воронеже 30 ноября перекроют движение у стадиона «Факел»"
+        )
+        fluff_bday, _ = score_news_importance(
+            "Мэр Воронежа поздравил экс-главу управления культуры с 70-летием"
+        )
+        fluff_digest, _ = score_news_importance(
+            "Топ самых читаемых новостей за 27 ноября, пятница"
+        )
+        fluff_cat, _ = score_news_importance(
+            "В Воронеже сняли на видео зимние забавы кота на лобовом стекле машины"
+        )
+        cluster_boost, reasons = score_news_importance(
+            "В Воронеже обновили набережную у водохранилища",
+            cluster_size=2,
+        )
+
+        self.assertGreaterEqual(outage_score, 4)
+        self.assertGreaterEqual(closure_score, 3)
+        self.assertLess(fluff_bday, 2)
+        self.assertLess(fluff_digest, 2)
+        self.assertLess(fluff_cat, 2)
+        self.assertGreaterEqual(cluster_boost, 3)
+        self.assertIn("+3:2 СМИ", reasons)
 
 
 if __name__ == "__main__":

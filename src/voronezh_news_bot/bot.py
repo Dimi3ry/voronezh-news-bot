@@ -13,7 +13,7 @@ from .models import CycleReport, FeedSource, NewsItem
 from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
-from .text_utils import is_voronezh_relevant, titles_are_similar
+from .text_utils import is_voronezh_relevant, score_news_importance, titles_are_similar
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +74,11 @@ class VoronezhNewsBot:
 
         already_initialized = self.storage.is_initialized()
         recent_titles = self.storage.get_recent_titles(self.settings.dedup_lookback_hours)
-        seen_cycle_titles: list[str] = []
         seen_cycle_urls: set[str] = set()
 
         now = datetime.now(timezone.utc)
-        candidates: list[NewsItem] = []
+        epoch = datetime.fromtimestamp(0, tz=timezone.utc)
+        fresh_relevant: list[NewsItem] = []
 
         for item in all_items:
             if item.canonical_url and item.canonical_url in seen_cycle_urls:
@@ -105,28 +105,81 @@ class VoronezhNewsBot:
                 report.filtered_out += 1
                 continue
 
-            is_similar = any(
+            if any(
                 titles_are_similar(item.title, prev, self.settings.dedup_similarity_threshold)
-                for prev in (*recent_titles, *seen_cycle_titles)
-            )
-            if is_similar:
+                for prev in recent_titles
+            ):
                 report.duplicates_skipped += 1
                 if not dry_run:
                     self.storage.record_item(item, posted=False)
                 continue
 
-            candidates.append(item)
-            seen_cycle_titles.append(item.title)
+            fresh_relevant.append(item)
             if item.canonical_url:
                 seen_cycle_urls.add(item.canonical_url)
 
+        # Группируем похожие новости в рамках текущего прогона:
+        # число независимых СМИ в кластере повышает итоговый балл важности
+        clusters: list[tuple[NewsItem, set[str], list[NewsItem]]] = []
+        for item in fresh_relevant:
+            matched_cluster = None
+            for rep, src_ids, members in clusters:
+                if titles_are_similar(item.title, rep.title, self.settings.dedup_similarity_threshold):
+                    matched_cluster = (rep, src_ids, members)
+                    break
+            if matched_cluster is not None:
+                _, src_ids, members = matched_cluster
+                src_ids.add(item.source_id)
+                members.append(item)
+            else:
+                clusters.append((item, {item.source_id}, [item]))
+
+        deduped: list[NewsItem] = []
+        for _, src_ids, members in clusters:
+            cluster_size = len(src_ids)
+            best_item: NewsItem | None = None
+            best_rank = (-999, 0, epoch)
+            for member in members:
+                score, reasons = score_news_importance(
+                    member.title,
+                    member.summary,
+                    member.categories,
+                    cluster_size=cluster_size,
+                )
+                member.importance_score = score
+                member.importance_reasons = reasons
+                rank = (score, 1 if member.image_url else 0, member.published_at or epoch)
+                if best_item is None or rank > best_rank:
+                    best_item = member
+                    best_rank = rank
+            assert best_item is not None
+            for member in members:
+                if member is not best_item:
+                    report.duplicates_skipped += 1
+                    if not dry_run:
+                        self.storage.record_item(member, posted=False)
+            deduped.append(best_item)
+
         if seed_only:
-            for item in candidates:
+            for item in deduped:
                 self.storage.record_item(item, posted=False)
                 report.seeded_skipped += 1
             self.storage.mark_initialized()
             self.storage.set_last_poll(self._report_summary(report))
             return report
+
+        candidates: list[NewsItem] = []
+        for item in deduped:
+            if self.settings.min_importance_score > 0 and item.importance_score < self.settings.min_importance_score:
+                report.low_importance_skipped += 1
+                continue
+            candidates.append(item)
+
+        # Сначала выбираем самые важные новости, при равенстве — самые свежие
+        candidates.sort(
+            key=lambda item: (item.importance_score, item.published_at or epoch),
+            reverse=True,
+        )
 
         if not already_initialized:
             limit = self.settings.initial_post_limit
@@ -140,7 +193,10 @@ class VoronezhNewsBot:
             to_publish = candidates[: self.settings.max_posts_per_cycle]
 
         # Публикуем выбранные новости в хронологическом порядке (от старых к новым)
-        publish_ordered = list(reversed(to_publish))
+        publish_ordered = sorted(
+            to_publish,
+            key=lambda item: item.published_at or epoch,
+        )
         for idx, item in enumerate(publish_ordered):
             if stop_event is not None and stop_event.is_set():
                 break
@@ -195,6 +251,7 @@ class VoronezhNewsBot:
             "failed_sources": report.failed_sources,
             "total_items": report.total_items,
             "filtered_out": report.filtered_out,
+            "low_importance_skipped": report.low_importance_skipped,
             "duplicates_skipped": report.duplicates_skipped,
             "stale_skipped": report.stale_skipped,
             "seeded_skipped": report.seeded_skipped,
@@ -264,6 +321,7 @@ class VoronezhNewsBot:
                 f"• Опубликовано: <b>{report.posted}</b>\n"
                 f"• Дубликатов пропущено: {report.duplicates_skipped}\n"
                 f"• Отфильтровано по охвату/словам: {report.filtered_out}\n"
+                f"• Пропущено маловажных: {report.low_importance_skipped}\n"
                 f"• Ошибок источников: {report.failed_sources}"
             )
 

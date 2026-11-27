@@ -57,6 +57,7 @@ class BotWorkflowTests(unittest.TestCase):
             telegram_channel_id="@voronezh_news",
             telegram_admin_ids=(42,),
             voronezh_scope="city",
+            min_importance_score=0,
             initial_post_limit=2,
             post_delay_seconds=0.0,
             db_path=self.db_path,
@@ -202,6 +203,90 @@ class BotWorkflowTests(unittest.TestCase):
         report = bot.run_once()
         self.assertTrue(report.paused)
         self.assertEqual(report.posted, 0)
+
+    def test_importance_filtering_prioritizes_critical_and_drops_fluff(self) -> None:
+        now = datetime.now(timezone.utc)
+        strict_settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@voronezh_news",
+            voronezh_scope="city",
+            min_importance_score=2,
+            initial_post_limit=2,
+            max_posts_per_cycle=2,
+            post_delay_seconds=0.0,
+            db_path=self.db_path,
+        )
+        items_ria = [
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже сняли на видео забавы кота на капоте",
+                url="https://riavrn.ru/news/cat",
+                canonical_url="https://riavrn.ru/news/cat",
+                guid="cat",
+                published_at=now - timedelta(minutes=1),
+            ),
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже перекроют движение на проспекте Революции",
+                url="https://riavrn.ru/news/road",
+                canonical_url="https://riavrn.ru/news/road",
+                guid="road",
+                published_at=now - timedelta(minutes=10),
+            ),
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже крупный пожар и отключение воды в микрорайоне",
+                url="https://riavrn.ru/news/fire",
+                canonical_url="https://riavrn.ru/news/fire",
+                guid="fire",
+                published_at=now - timedelta(minutes=20),
+            ),
+        ]
+        items_moe = [
+            NewsItem(
+                source_id="moe",
+                source_name="МОЁ! Online",
+                title="В школах Воронежа прошёл конкурс агитбригад",
+                url="https://moe-online.ru/news/pr",
+                canonical_url="https://moe-online.ru/news/pr",
+                guid="pr",
+                published_at=now - timedelta(minutes=2),
+            ),
+            NewsItem(
+                source_id="moe",
+                source_name="МОЁ! Online",
+                title="Крупный пожар и отключение воды произошли в микрорайоне Воронежа",
+                url="https://moe-online.ru/news/fire2",
+                canonical_url="https://moe-online.ru/news/fire2",
+                guid="fire2",
+                image_url="https://moe-online.ru/img/fire.jpg",
+                published_at=now - timedelta(minutes=18),
+            ),
+        ]
+
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            strict_settings,
+            self.sources,
+            self.storage,
+            _FakeFetcher({"riavrn": items_ria, "moe": items_moe}),
+            tg,
+        )
+        report = bot.run_once()
+        self.assertEqual(report.low_importance_skipped, 2)
+        self.assertEqual(report.duplicates_skipped, 1)
+        self.assertEqual(report.posted, 2)
+        # Пожар + отключение воды + 2 СМИ и перекрытие движения опубликованы хронологически, пустяки отсеяны
+        self.assertEqual(
+            [title for _, title in tg.published],
+            [
+                "Крупный пожар и отключение воды произошли в микрорайоне Воронежа",
+                "В Воронеже перекроют движение на проспекте Революции",
+            ],
+        )
 
 
 if __name__ == "__main__":

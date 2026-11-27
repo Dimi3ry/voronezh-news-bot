@@ -43,6 +43,7 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertEqual(settings.telegram_channel_id, "@vrn_channel")
                 self.assertEqual(settings.telegram_admin_ids, (111, 222))
                 self.assertEqual(settings.voronezh_scope, "region")
+                self.assertEqual(settings.min_importance_score, 2)
                 self.assertEqual(settings.poll_interval_seconds, 120)
                 self.assertFalse(settings.send_images)
                 self.assertFalse(settings.include_source)

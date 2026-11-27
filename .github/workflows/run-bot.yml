@@ -85,6 +85,7 @@ jobs:
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
           VORONEZH_SCOPE: ${{ vars.VORONEZH_SCOPE || 'city' }}
+          MIN_IMPORTANCE_SCORE: ${{ vars.MIN_IMPORTANCE_SCORE || '2' }}
           INITIAL_POST_LIMIT: ${{ vars.INITIAL_POST_LIMIT || '3' }}
           MAX_POSTS_PER_CYCLE: ${{ vars.MAX_POSTS_PER_CYCLE || '10' }}
           MAX_ITEM_AGE_HOURS: ${{ vars.MAX_ITEM_AGE_HOURS || '48' }}

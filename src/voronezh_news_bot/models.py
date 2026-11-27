@@ -34,6 +34,8 @@ class NewsItem:
     categories: list[str] = field(default_factory=list)
     published_at: datetime | None = None
     default_tag: str = "Воронеж"
+    importance_score: int = 0
+    importance_reasons: list[str] = field(default_factory=list)
 
     @property
     def dedup_key(self) -> str:
@@ -53,6 +55,7 @@ class CycleReport:
     failed_sources: int = 0
     total_items: int = 0
     filtered_out: int = 0
+    low_importance_skipped: int = 0
     duplicates_skipped: int = 0
     stale_skipped: int = 0
     seeded_skipped: int = 0

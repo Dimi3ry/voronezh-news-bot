@@ -123,9 +123,9 @@ def _cmd_dry_run(bot: VoronezhNewsBot) -> int:
 
     print(
         f"Dry-run: источников={report.fetched_sources}, всего={report.total_items}, "
-        f"отфильтровано={report.filtered_out}, дублей={report.duplicates_skipped}, "
-        f"устаревших={report.stale_skipped}, отложено_seed={report.seeded_skipped}, "
-        f"к_публикации={report.posted}"
+        f"отфильтровано={report.filtered_out}, маловажных={report.low_importance_skipped}, "
+        f"дублей={report.duplicates_skipped}, устаревших={report.stale_skipped}, "
+        f"отложено_seed={report.seeded_skipped}, к_публикации={report.posted}"
     )
     if report.errors:
         print("Ошибки источников:", "; ".join(report.errors))
@@ -139,7 +139,8 @@ def _cmd_dry_run(bot: VoronezhNewsBot) -> int:
             include_source=bot.settings.include_source,
             include_timestamp=bot.settings.include_timestamp,
         )
-        print(f"[{idx}] image={item.image_url or 'нет'}")
+        reasons = ", ".join(item.importance_reasons) or "нет"
+        print(f"[{idx}] score={item.importance_score:+d} ({reasons}) | image={item.image_url or 'нет'}")
         print(rendered)
         print("-" * 60)
     return 0
@@ -210,7 +211,8 @@ def main(argv: list[str] | None = None) -> int:
             report = bot.run_once()
             print(
                 f"Готово: опубликовано={report.posted}, дублей={report.duplicates_skipped}, "
-                f"отфильтровано={report.filtered_out}, ошибок={len(report.errors)}"
+                f"отфильтровано={report.filtered_out}, маловажных={report.low_importance_skipped}, "
+                f"ошибок={len(report.errors)}"
             )
             return 1 if report.errors and report.posted == 0 and report.failed_sources == len(
                 [s for s in sources if s.enabled]

@@ -15,6 +15,7 @@ from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
 from .text_utils import format_telegram_post
+from .vk_client import VKClient, VKError
 from .bot import VoronezhNewsBot
 
 
@@ -84,6 +85,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Проверить токен бота и доступ к целевому Telegram-каналу",
     )
     mode.add_argument(
+        "--check-vk",
+        action="store_true",
+        help="Проверить токен ВКонтакте и доступ к целевому сообществу",
+    )
+    mode.add_argument(
         "--morning-brief",
         action="store_true",
         help="Сформировать и отправить утреннюю погодную сводку Воронежа",
@@ -129,6 +135,33 @@ def _cmd_check_telegram(token: str, channel_id: str, timeout: int, proxy_url: st
     return 0
 
 
+def _cmd_check_vk(
+    token: str | None,
+    group_id: str | None,
+    api_version: str,
+    timeout: int,
+    proxy_url: str | None,
+) -> int:
+    if not token or not group_id:
+        print("Не заданы VK_ACCESS_TOKEN и/или VK_GROUP_ID.", file=sys.stderr)
+        return 2
+    client = VKClient(
+        token,
+        group_id,
+        api_version=api_version,
+        timeout=timeout,
+        proxy_url=proxy_url,
+    )
+    try:
+        info = client.check_connection()
+    except VKError as exc:
+        print(f"Ошибка проверки ВКонтакте: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Сообщество ВК: {info.get('name', group_id)} (id={info.get('id')})")
+    return 0
+
+
 def _cmd_dry_run(bot: VoronezhNewsBot) -> int:
     report = bot.run_once(dry_run=True)
 
@@ -164,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    need_telegram = not (args.dry_run or args.seed or args.check_sources)
+    need_telegram = not (args.dry_run or args.seed or args.check_sources or args.check_vk)
     try:
         settings = load_settings(args.env, require_telegram=need_telegram)
     except ValueError as exc:
@@ -196,6 +229,15 @@ def main(argv: list[str] | None = None) -> int:
             settings.proxy_url,
         )
 
+    if args.check_vk:
+        return _cmd_check_vk(
+            settings.vk_access_token,
+            settings.vk_group_id,
+            settings.vk_api_version,
+            settings.http_timeout_seconds,
+            settings.proxy_url,
+        )
+
     sources = load_sources(settings.sources_path)
     storage = NewsStorage(settings.db_path)
     fetcher = RSSFetcher(
@@ -212,7 +254,18 @@ def main(argv: list[str] | None = None) -> int:
         if need_telegram
         else None
     )
-    bot = VoronezhNewsBot(settings, sources, storage, fetcher, telegram)
+    vk = (
+        VKClient(
+            settings.vk_access_token,
+            settings.vk_group_id,
+            api_version=settings.vk_api_version,
+            timeout=settings.http_timeout_seconds,
+            proxy_url=settings.proxy_url,
+        )
+        if (settings.vk_access_token and settings.vk_group_id and not args.dry_run and not args.seed)
+        else None
+    )
+    bot = VoronezhNewsBot(settings, sources, storage, fetcher, telegram, vk)
 
     try:
         if args.morning_brief:
@@ -238,8 +291,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.once:
             report = bot.run_once()
+            vk_part = f", в_ВК={report.vk_posted}" if vk is not None else ""
             print(
-                f"Готово: опубликовано={report.posted}, дублей={report.duplicates_skipped}, "
+                f"Готово: опубликовано={report.posted}{vk_part}, дублей={report.duplicates_skipped}, "
                 f"отфильтровано={report.filtered_out}, маловажных={report.low_importance_skipped}, "
                 f"ошибок={len(report.errors)}"
             )

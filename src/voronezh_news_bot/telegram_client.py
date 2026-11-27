@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-import io
 import logging
 import time
 from typing import Any
 
 import requests
-from PIL import Image, UnidentifiedImageError
 
+from .media_utils import download_and_prepare_image as _prepare_image
 from .models import NewsItem
 from .text_utils import format_telegram_post
 
 logger = logging.getLogger(__name__)
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
-MAX_IMAGE_BYTES = 9_500_000
-MIN_IMAGE_BYTES = 64
-MIN_IMAGE_DIMENSION = 64
 
 
 class TelegramError(RuntimeError):
@@ -179,48 +175,7 @@ class TelegramClient:
 
     def download_and_prepare_image(self, image_url: str) -> tuple[bytes, str] | None:
         """Скачивает картинку и при необходимости конвертирует WEBP/RGBA в JPEG для Telegram."""
-        try:
-            resp = self._session.get(
-                image_url,
-                timeout=min(self.timeout, 12),
-                headers={"User-Agent": "VoronezhNewsBot/0.1"},
-            )
-            resp.raise_for_status()
-        except requests.RequestException as exc:
-            logger.debug("Не удалось скачать изображение %s: %s", image_url, exc)
-            return None
-
-        raw = resp.content
-        if len(raw) < MIN_IMAGE_BYTES or len(raw) > MAX_IMAGE_BYTES:
-            return None
-
-        try:
-            with Image.open(io.BytesIO(raw)) as img:
-                width, height = img.size
-                if width < MIN_IMAGE_DIMENSION or height < MIN_IMAGE_DIMENSION:
-                    return None
-                ratio = max(width, height) / max(1, min(width, height))
-                if ratio > 10:
-                    return None
-
-                fmt = (img.format or "").upper()
-                if fmt in {"JPEG", "JPG"} and len(raw) <= 5_000_000:
-                    return raw, "news.jpg"
-                if fmt == "PNG" and len(raw) <= 5_000_000:
-                    return raw, "news.png"
-
-                rgb = img.convert("RGB")
-                if max(width, height) > 1920:
-                    rgb.thumbnail((1920, 1920))
-                out = io.BytesIO()
-                rgb.save(out, format="JPEG", quality=88, optimize=True)
-                converted = out.getvalue()
-                if len(converted) > MAX_IMAGE_BYTES:
-                    return None
-                return converted, "news.jpg"
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
-            logger.debug("Файл %s не является корректным изображением: %s", image_url, exc)
-            return None
+        return _prepare_image(self._session, image_url, timeout=self.timeout)
 
     def publish_news_item(
         self,

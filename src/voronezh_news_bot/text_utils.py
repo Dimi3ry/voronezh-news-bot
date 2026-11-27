@@ -694,3 +694,68 @@ def format_telegram_post(
         escaped_summary = html.escape(candidate_summary, quote=False)
 
     return _join_sections(header, escaped_summary, footer)
+
+
+def format_vk_post(
+    item: NewsItem,
+    *,
+    max_length: int = 3500,
+    tz_name: str = "Europe/Moscow",
+    include_source: bool = False,
+    include_timestamp: bool = False,
+) -> str:
+    """Формирует текстовый пост для стены сообщества ВКонтакте (без HTML-разметки)."""
+    emoji = _pick_emoji(item.categories, item.title)
+
+    time_only = ""
+    if include_timestamp and item.published_at is not None:
+        try:
+            dt_local = item.published_at.astimezone(ZoneInfo(tz_name))
+            time_only = dt_local.strftime("%d.%m.%Y %H:%M")
+        except Exception:
+            time_only = ""
+
+    tags = build_hashtags(item.categories, item.default_tag)
+    tags_line = f"🏷 {' '.join(tags)}" if tags else ""
+
+    if include_source:
+        time_suffix = f" • {time_only}" if time_only else ""
+        source_line = f"🗞 {item.source_name}{time_suffix}\n{item.url}"
+        footer_parts = [part for part in (tags_line, source_line) if part]
+    else:
+        if tags_line and time_only:
+            footer_parts = [f"{tags_line} • {time_only}"]
+        elif tags_line:
+            footer_parts = [tags_line]
+        elif time_only:
+            footer_parts = [f"🕒 {time_only}"]
+        else:
+            footer_parts = []
+
+    footer = "\n".join(footer_parts)
+    raw_title = item.title.strip()
+    header = f"⚡️ СРОЧНО • {raw_title}" if item.is_urgent else f"{emoji} {raw_title}"
+
+    summary_clean = item.summary.strip()
+    if not include_source and summary_clean:
+        summary_clean = clean_media_boilerplate(summary_clean)
+    if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
+        summary_clean = ""
+
+    sections = [header]
+    if summary_clean:
+        sections.append(truncate_text(summary_clean, 1000))
+    if footer:
+        sections.append(footer)
+
+    text = "\n\n".join(sections)
+    if len(text) <= max_length:
+        return text
+    return truncate_text(text, max_length)
+
+
+def telegram_html_to_vk_text(html_text: str) -> str:
+    """Преобразует HTML-пост Telegram (утренняя сводка/дайджест) в чистый текст для ВК."""
+    text = re.sub(r"<a\s+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", r"\2 (\1)", html_text, flags=re.I | re.S)
+    text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre)>", "", text, flags=re.I)
+    return html.unescape(text).strip()

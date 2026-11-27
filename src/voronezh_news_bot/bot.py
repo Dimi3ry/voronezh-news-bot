@@ -25,8 +25,10 @@ from .text_utils import (
     is_urgent_news,
     is_voronezh_relevant,
     score_news_importance,
+    telegram_html_to_vk_text,
     titles_are_similar,
 )
+from .vk_client import VKClient, VKError
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +43,14 @@ class VoronezhNewsBot:
         storage: NewsStorage,
         fetcher: RSSFetcher,
         telegram: TelegramClient | None = None,
+        vk: VKClient | None = None,
     ) -> None:
         self.settings = settings
         self.sources = sources
         self.storage = storage
         self.fetcher = fetcher
         self.telegram = telegram
+        self.vk = vk
 
     def _is_stale(self, item: NewsItem, now: datetime) -> bool:
         if item.published_at is None:
@@ -245,6 +249,22 @@ class VoronezhNewsBot:
                 report.posted_titles.append(item.title)
                 report.posted_items.append(item)
                 logger.info("Опубликовано [%s]: %s (msg_id=%s)", item.source_name, item.title, msg_id)
+
+                if self.vk is not None:
+                    try:
+                        vk_post_id = self.vk.publish_news_item(
+                            item,
+                            send_images=self.settings.send_images,
+                            include_source=self.settings.include_source,
+                            include_timestamp=self.settings.include_timestamp,
+                            tz_name=self.settings.timezone,
+                        )
+                        report.vk_posted += 1
+                        logger.info("Опубликовано в ВК [%s]: %s (post_id=%s)", item.source_name, item.title, vk_post_id)
+                    except VKError as exc:
+                        vk_err = f"Ошибка отправки в ВК '{item.title}': {exc}"
+                        report.errors.append(vk_err)
+                        logger.error(vk_err)
             except TelegramError as exc:
                 err_msg = f"Ошибка отправки '{item.title}': {exc}"
                 report.errors.append(err_msg)
@@ -266,7 +286,21 @@ class VoronezhNewsBot:
 
         return report
 
-    def send_morning_brief(self, *, dry_run: bool = False) -> str | None:
+    def _post_rubric_to_vk(self, html_text: str, label: str) -> None:
+        if self.vk is None:
+            return
+        try:
+            vk_id = self.vk.post_text(telegram_html_to_vk_text(html_text))
+            logger.info("%s опубликована в ВК (post_id=%s)", label, vk_id)
+        except VKError as exc:
+            logger.warning("Ошибка отправки в ВК (%s): %s", label, exc)
+
+    def send_morning_brief(
+        self,
+        *,
+        dry_run: bool = False,
+        now_utc: datetime | None = None,
+    ) -> str | None:
         """Формирует и (если не dry_run) отправляет утреннюю сводку погоды Воронежа."""
         weather = fetch_voronezh_weather(
             timeout=self.settings.http_timeout_seconds,
@@ -285,12 +319,18 @@ class VoronezhNewsBot:
             disable_web_page_preview=True,
             disable_notification=self.settings.disable_notification,
         )
-        today_str, _ = local_today_str(self.settings.timezone)
+        today_str, _ = local_today_str(self.settings.timezone, now_utc)
         self.storage.set_state("last_morning_brief_date", today_str)
         logger.info("Опубликована утренняя сводка Воронежа (%s)", today_str)
+        self._post_rubric_to_vk(text, "Утренняя сводка")
         return text
 
-    def send_evening_digest(self, *, dry_run: bool = False) -> str | None:
+    def send_evening_digest(
+        self,
+        *,
+        dry_run: bool = False,
+        now_utc: datetime | None = None,
+    ) -> str | None:
         """Формирует и (если не dry_run) отправляет вечерний дайджест «Главное за день»."""
         text = build_evening_digest(self.storage)
         if not text:
@@ -305,9 +345,10 @@ class VoronezhNewsBot:
             disable_web_page_preview=True,
             disable_notification=self.settings.disable_notification,
         )
-        today_str, _ = local_today_str(self.settings.timezone)
+        today_str, _ = local_today_str(self.settings.timezone, now_utc)
         self.storage.set_state("last_evening_digest_date", today_str)
         logger.info("Опубликован вечерний дайджест Воронежа (%s)", today_str)
+        self._post_rubric_to_vk(text, "Вечерний дайджест")
         return text
 
     def maybe_send_scheduled_rubrics(self, *, now_utc: datetime | None = None) -> None:
@@ -321,7 +362,7 @@ class VoronezhNewsBot:
             and self.storage.get_state("last_morning_brief_date") != today_str
         ):
             try:
-                self.send_morning_brief(dry_run=False)
+                self.send_morning_brief(dry_run=False, now_utc=now_utc)
             except Exception as exc:
                 logger.warning("Ошибка отправки утренней сводки: %s", exc)
 
@@ -331,7 +372,7 @@ class VoronezhNewsBot:
             and self.storage.get_state("last_evening_digest_date") != today_str
         ):
             try:
-                self.send_evening_digest(dry_run=False)
+                self.send_evening_digest(dry_run=False, now_utc=now_utc)
             except Exception as exc:
                 logger.warning("Ошибка отправки вечернего дайджеста: %s", exc)
 
@@ -346,6 +387,7 @@ class VoronezhNewsBot:
             "stale_skipped": report.stale_skipped,
             "seeded_skipped": report.seeded_skipped,
             "posted": report.posted,
+            "vk_posted": report.vk_posted,
             "paused": report.paused,
         }
 

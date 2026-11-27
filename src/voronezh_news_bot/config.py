@@ -185,6 +185,9 @@ class Settings:
     telegram_channel_id: str
     telegram_admin_ids: tuple[int, ...] = ()
     enable_admin_commands: bool = True
+    vk_access_token: str | None = None
+    vk_group_id: str | None = None
+    vk_api_version: str = "5.199"
     poll_interval_seconds: int = 600
     voronezh_scope: str = "city"
     min_importance_score: int = 2
@@ -258,6 +261,9 @@ def load_settings(
         telegram_channel_id=channel_id,
         telegram_admin_ids=_parse_admin_ids(os.environ.get("TELEGRAM_ADMIN_IDS")),
         enable_admin_commands=_parse_bool(os.environ.get("ENABLE_ADMIN_COMMANDS"), True),
+        vk_access_token=os.environ.get("VK_ACCESS_TOKEN", "").strip() or None,
+        vk_group_id=os.environ.get("VK_GROUP_ID", "").strip() or None,
+        vk_api_version=os.environ.get("VK_API_VERSION", "5.199").strip() or "5.199",
         poll_interval_seconds=poll_interval,
         voronezh_scope=scope,
         min_importance_score=max(0, int(os.environ.get("MIN_IMPORTANCE_SCORE", "2"))),

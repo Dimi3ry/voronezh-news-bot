@@ -12,11 +12,13 @@ from voronezh_news_bot.text_utils import (
     encode_media_url,
     extract_first_image_url,
     format_telegram_post,
+    format_vk_post,
     is_urgent_news,
     is_voronezh_relevant,
     normalize_url,
     score_news_importance,
     strip_html,
+    telegram_html_to_vk_text,
     titles_are_similar,
 )
 
@@ -180,6 +182,15 @@ class TextUtilsTests(unittest.TestCase):
         post = format_telegram_post(item)
         self.assertTrue(post.startswith("⚡️ <b>СРОЧНО • "))
         self.assertNotIn("Подробнее читайте", post)
+
+        vk_post = format_vk_post(item)
+        self.assertTrue(vk_post.startswith("⚡️ СРОЧНО • "))
+        self.assertNotIn("<b>", vk_post)
+        self.assertNotIn("Подробнее читайте", vk_post)
+        self.assertEqual(
+            telegram_html_to_vk_text("☀️ <b>Доброе утро!</b>\n\n• Пункт 1"),
+            "☀️ Доброе утро!\n\n• Пункт 1",
+        )
 
 
 if __name__ == "__main__":

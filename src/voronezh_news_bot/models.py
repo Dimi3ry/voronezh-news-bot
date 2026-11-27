@@ -63,6 +63,7 @@ class CycleReport:
     stale_skipped: int = 0
     seeded_skipped: int = 0
     posted: int = 0
+    vk_posted: int = 0
     paused: bool = False
     errors: list[str] = field(default_factory=list)
     posted_titles: list[str] = field(default_factory=list)

@@ -3,7 +3,7 @@ name: Run Voronezh News Bot
 on:
   schedule:
     # Проверка лент каждые 30 минут (UTC)
-    - cron: "7,37 * * * *"
+    - cron: '0 4-21 * * *'
   workflow_dispatch:
     inputs:
       mode:

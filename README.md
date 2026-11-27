@@ -92,7 +92,7 @@ python -m voronezh_news_bot --once
 
 В репозитории уже настроены два workflow в `.github/workflows/`:
 - **CI** (`.github/workflows/ci.yml`) — автоматически запускает `flake8` и тесты на каждый `push` в `main`.
-- **Run Voronezh News Bot** (`.github/workflows/run-bot.yml`) — автоматически запускает бота (`--once`) по расписанию каждые 30 минут в дневное время Воронежа (`17,47 4-21 * * *`, то есть 07:17–00:47 МСК) прямо на серверах GitHub Actions и сохраняет базу просмотренных новостей `news_bot.db` в отдельную служебную ветку `bot-state` (ветка `main` остаётся чистой). Минуты `:17` и `:47` выбраны вместо `:00/:30`, чтобы GitHub не отбрасывал запуски в часы пик. Также поддерживается внешний триггер `repository_dispatch` (`event_type: run-bot`).
+- **Run Voronezh News Bot** (`.github/workflows/run-bot.yml`) — запускает бота (`--once`) на серверах GitHub Actions вручную (`workflow_dispatch`) или по внешнему расписанию (`repository_dispatch` с `event_type: run-bot`, например через `cron-job.org`) и сохраняет базу просмотренных новостей `news_bot.db` в отдельную служебную ветку `bot-state` (ветка `main` остаётся чистой).
 
 Чтобы бот заработал прямо из GitHub:
 
@@ -105,7 +105,7 @@ python -m voronezh_news_bot --once
 4. Перейдите во вкладку **Actions → Run Voronezh News Bot → Run workflow**:
    - сначала можно выбрать режим `dry-run` для проверки;
    - затем `once` (опубликует до `INITIAL_POST_LIMIT` свежих новостей) или `seed` (отметит текущие новости прочитанными без постинга).
-   - Далее расписание `17,47 4-21 * * *` (07:17–00:47 МСК) будет проверять новости автоматически. Если нужен запуск строго по минутам без задержек бесплатного cron GitHub, можно вызывать API `repository_dispatch` (`{"event_type": "run-bot"}`) из любого внешнего планировщика (например, `cron-job.org`).
+   - Для регулярного автоматического запуска без задержек настройте внешний планировщик (например, `cron-job.org`) на отправку `POST` в `repository_dispatch` (`{"event_type": "run-bot"}`).
 
 ---
 

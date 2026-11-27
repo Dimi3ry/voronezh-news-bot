@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
 
+from voronezh_news_bot.config import DEFAULT_EXCLUDE_KEYWORDS
 from voronezh_news_bot.models import NewsItem
 from voronezh_news_bot.text_utils import (
     clean_media_boilerplate,
@@ -150,6 +151,21 @@ class TextUtilsTests(unittest.TestCase):
         urgent = is_urgent_news("В Воронеже отключили отопление в 15 домах")
         self.assertTrue(urgent)
         self.assertFalse(is_urgent_news("В Воронеже открылся книжный клуб"))
+        self.assertFalse(is_urgent_news("В Воронеже объявили ракетную опасность и включили сирены"))
+        self.assertFalse(
+            is_voronezh_relevant(
+                "В Воронеже сбили БПЛА ночью",
+                scope="city",
+                exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS,
+            )
+        )
+        self.assertTrue(
+            is_voronezh_relevant(
+                "На Сиреневом бульваре в Воронеже починили освещение",
+                scope="city",
+                exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS,
+            )
+        )
 
         item = NewsItem(
             source_id="rvk_voronezh",

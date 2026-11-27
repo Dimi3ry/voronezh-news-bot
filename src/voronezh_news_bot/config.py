@@ -162,6 +162,21 @@ def _parse_admin_ids(raw: str | None) -> tuple[int, ...]:
     return tuple(ids)
 
 
+DEFAULT_EXCLUDE_KEYWORDS: tuple[str, ...] = (
+    "гороскоп",
+    "реклама",
+    "erid",
+    "бпла",
+    "беспилот",
+    "ракетн",
+    "сирена",
+    "сирены",
+    "дроны",
+    "дронов",
+    "пво",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Настройки работы новостного бота."""
@@ -174,7 +189,7 @@ class Settings:
     voronezh_scope: str = "city"
     min_importance_score: int = 2
     include_keywords: tuple[str, ...] = ()
-    exclude_keywords: tuple[str, ...] = ("гороскоп", "реклама", "erid")
+    exclude_keywords: tuple[str, ...] = DEFAULT_EXCLUDE_KEYWORDS
     dedup_similarity_threshold: float = 0.62
     dedup_lookback_hours: int = 72
     initial_post_limit: int = 3
@@ -233,7 +248,7 @@ def load_settings(
     exclude_keywords = (
         _parse_csv(exclude_raw)
         if exclude_raw is not None
-        else ("гороскоп", "реклама", "erid")
+        else DEFAULT_EXCLUDE_KEYWORDS
     )
 
     proxy = os.environ.get("PROXY_URL", "").strip() or None

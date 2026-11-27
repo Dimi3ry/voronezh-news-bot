@@ -101,7 +101,7 @@ jobs:
           HTTP_TIMEOUT_SECONDS: ${{ vars.HTTP_TIMEOUT_SECONDS || '28' }}
           HTTP_RETRIES: ${{ vars.HTTP_RETRIES || '2' }}
           INCLUDE_KEYWORDS: ${{ vars.INCLUDE_KEYWORDS || '' }}
-          EXCLUDE_KEYWORDS: ${{ vars.EXCLUDE_KEYWORDS || 'гороскоп,реклама,erid' }}
+          EXCLUDE_KEYWORDS: ${{ vars.EXCLUDE_KEYWORDS || 'гороскоп,реклама,erid,бпла,беспилот,ракетн,сирена,сирены,дроны,дронов,пво' }}
           DB_PATH: data/news_bot.db
         run: |
           MODE="${{ steps.check_secrets.outputs.mode }}"

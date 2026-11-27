@@ -203,8 +203,6 @@ class VKClient:
                 try:
                     attachment = self.upload_wall_photo(photo_bytes, filename, gid)
                 except (VKError, requests.RequestException, ValueError, KeyError) as exc:
-                    if isinstance(exc, VKError) and exc.code == 27:
-                        raise
                     logger.warning("Не удалось загрузить фото в ВК для %s (%s), публикую текстом.", item.url, exc)
 
         return self.post_text(message, attachments=attachment)

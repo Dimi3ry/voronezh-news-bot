@@ -2,8 +2,11 @@ name: Run Voronezh News Bot
 
 on:
   schedule:
-    # Проверка лент каждые 30 минут (UTC)
-    - cron: '0 4-21 * * *'
+    # Каждые 30 минут в дневное время Воронежа (07:17–00:47 МСК).
+    # Используем :17 и :47 вместо :00/:30, чтобы GitHub не отбрасывал запуски при нагрузке
+    - cron: "17,47 4-21 * * *"
+  repository_dispatch:
+    types: [run-bot]
   workflow_dispatch:
     inputs:
       mode:
@@ -37,8 +40,9 @@ jobs:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           EVENT_NAME: ${{ github.event_name }}
-          RUN_MODE: ${{ inputs.mode || 'once' }}
+          RUN_MODE: ${{ github.event.inputs.mode || github.event.client_payload.mode || 'once' }}
         run: |
+          echo "mode=$RUN_MODE" >> "$GITHUB_OUTPUT"
           if [ "$RUN_MODE" = "dry-run" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -102,7 +106,7 @@ jobs:
           EXCLUDE_KEYWORDS: ${{ vars.EXCLUDE_KEYWORDS || 'гороскоп,реклама,erid' }}
           DB_PATH: data/news_bot.db
         run: |
-          MODE="${{ inputs.mode || 'once' }}"
+          MODE="${{ steps.check_secrets.outputs.mode }}"
           case "$MODE" in
             dry-run)
               python -m voronezh_news_bot --dry-run
@@ -116,7 +120,7 @@ jobs:
           esac
 
       - name: Save database to bot-state branch
-        if: steps.check_secrets.outputs.ready == 'true' && inputs.mode != 'dry-run'
+        if: steps.check_secrets.outputs.ready == 'true' && steps.check_secrets.outputs.mode != 'dry-run'
         shell: bash
         run: |
           if [ ! -f data/news_bot.db ]; then
@@ -136,7 +140,7 @@ jobs:
             if git diff --cached --quiet; then
               echo "Database unchanged; skipping push"
             else
-              git commit --amend --no-edit
+              git commit --amend --no-edit --reset-author
               git push --force-with-lease origin bot-state
             fi
           else

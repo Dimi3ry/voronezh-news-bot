@@ -9,19 +9,24 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .card_renderer import render_holiday_card, render_morning_weather_card
+from .card_renderer import (
+    render_evening_digest_card,
+    render_holiday_card,
+    render_morning_weather_card,
+)
 from .config import Settings
 from .digest import (
-    build_evening_digest,
     build_holiday_post,
     build_morning_brief,
     fetch_voronezh_weather,
+    format_evening_digest,
     get_holiday_for_date,
     is_evening_digest_window,
     is_holiday_post_window,
     is_morning_brief_window,
     is_quiet_hours,
     local_today_str,
+    select_evening_digest_items,
 )
 from .models import CycleReport, FeedSource, NewsItem
 from .rss_fetcher import RSSFetcher
@@ -503,23 +508,31 @@ class VoronezhNewsBot:
         now_utc: datetime | None = None,
     ) -> str | None:
         """Формирует и (если не dry_run) отправляет вечерний дайджест «Главное за день»."""
-        text = build_evening_digest(self.storage)
+        utc_now = now_utc or datetime.now(timezone.utc)
+        local_dt = utc_now.astimezone(ZoneInfo(self.settings.timezone))
+        date_label = _format_ru_date(local_dt)
+
+        titles = select_evening_digest_items(self.storage)
+        text = format_evening_digest(titles, date_label=date_label)
         if not text:
             return None
         if dry_run:
             return text
-        if self.telegram is None:
-            raise RuntimeError("TelegramClient не настроен для отправки вечернего дайджеста")
-        self.telegram.send_message(
-            self.settings.telegram_channel_id,
-            text,
-            disable_web_page_preview=True,
-            disable_notification=self.settings.disable_notification,
+        card_bytes = (
+            render_evening_digest_card(titles, date_label)
+            if self.settings.enable_branded_cards
+            else None
         )
-        today_str, _ = local_today_str(self.settings.timezone, now_utc)
+        self._send_telegram_rubric(text, photo_bytes=card_bytes, filename="evening_digest.jpg")
+        today_str, _ = local_today_str(self.settings.timezone, utc_now)
         self.storage.set_state("last_evening_digest_date", today_str)
         logger.info("Опубликован вечерний дайджест Воронежа (%s)", today_str)
-        self._post_rubric_to_vk(text, "Вечерний дайджест")
+        self._post_rubric_to_vk(
+            text,
+            "Вечерний дайджест",
+            photo_bytes=card_bytes,
+            filename="evening_digest.jpg",
+        )
         return text
 
     def send_holiday_post(

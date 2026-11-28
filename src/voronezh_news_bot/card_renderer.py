@@ -1,4 +1,4 @@
-"""Генерация брендированных изображений-карточек для утренней сводки и праздников."""
+"""Генерация брендированных изображений-карточек для утренней сводки, дайджеста и праздников."""
 
 from __future__ import annotations
 
@@ -241,4 +241,95 @@ def render_holiday_card(holiday: HolidayInfo, date_label: str = "") -> bytes | N
         return buf.getvalue()
     except Exception as exc:
         logger.warning("Не удалось сгенерировать праздничную карточку: %s", exc)
+        return None
+
+
+def _draw_evening_moon_glyph(draw: ImageDraw.ImageDraw, cx: int, cy: int) -> None:
+    """Рисует декоративный полумесяц со звёздами для вечерней карточки дайджеста."""
+    # Полумесяц (вырез в цвет внутреннего декоративного круга канвы)
+    draw.ellipse([cx - 42, cy - 42, cx + 42, cy + 42], fill=_GOLD)
+    draw.ellipse([cx - 18, cy - 52, cx + 60, cy + 26], fill=(64, 48, 72))
+    # Небольшие вечерние звёзды рядом
+    for sx, sy, r in ((cx - 62, cy - 32, 4), (cx - 50, cy + 34, 3), (cx + 42, cy + 36, 5), (cx - 10, cy - 62, 3)):
+        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_CORAL_LIGHT)
+
+
+def _truncate_line_to_width(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    max_width: int,
+) -> str:
+    cleaned = " ".join(text.split())
+    bbox = draw.textbbox((0, 0), cleaned, font=font)
+    if (bbox[2] - bbox[0]) <= max_width:
+        return cleaned
+    words = cleaned.split()
+    acc = ""
+    for word in words:
+        cand = f"{acc} {word}".strip() if acc else word
+        c_box = draw.textbbox((0, 0), f"{cand}…", font=font)
+        if (c_box[2] - c_box[0]) <= max_width or not acc:
+            acc = cand
+        else:
+            break
+    return f"{acc.rstrip(' ,;:-')}…"
+
+
+def render_evening_digest_card(
+    titles: list[str],
+    date_label: str = "",
+) -> bytes | None:
+    """Рендерит фирменную карточку вечернего дайджеста «Главное за день» (1200x675 JPEG)."""
+    if not titles:
+        return None
+    try:
+        img, draw = _create_brand_canvas()
+        _draw_brand_header(draw, date_label)
+        _draw_evening_moon_glyph(draw, 1025, 192)
+
+        font_badge = _load_font(22, bold=True)
+        font_title = _load_font(54, bold=True)
+        font_num = _load_font(24, bold=True)
+        font_item = _load_font(25, bold=False)
+
+        badge_text = "ИТОГИ ДНЯ"
+        b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
+        bw = (b_box[2] - b_box[0]) + 34
+        draw.rounded_rectangle([72, 134, 72 + bw, 174], radius=20, fill=(32, 56, 90))
+        draw.text((89, 141), badge_text, font=font_badge, fill=_GOLD)
+
+        draw.text((72, 188), "Главное за день", font=font_title, fill=_WHITE)
+        draw.line([(72, 268), (260, 268)], fill=_CORAL, width=5)
+
+        preview_titles = titles[:3]
+        y = 300
+        card_left = 72
+        card_right = 1128
+        for idx, raw_title in enumerate(preview_titles, start=1):
+            draw.rounded_rectangle(
+                [card_left, y, card_right, y + 84],
+                radius=18,
+                fill=(22, 40, 68),
+            )
+            # Коралловый бейдж с номером 01 / 02 / 03
+            draw.rounded_rectangle(
+                [card_left + 18, y + 20, card_left + 72, y + 64],
+                radius=12,
+                fill=_CORAL,
+            )
+            num_label = f"0{idx}"
+            n_box = draw.textbbox((0, 0), num_label, font=font_num)
+            nw = n_box[2] - n_box[0]
+            draw.text((card_left + 45 - nw // 2, y + 27), num_label, font=font_num, fill=_NAVY_DARK)
+
+            fitted = _truncate_line_to_width(draw, raw_title, font_item, max_width=940)
+            draw.text((card_left + 92, y + 26), fitted, font=font_item, fill=_WHITE)
+            y += 102
+
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.warning("Не удалось сгенерировать карточку вечернего дайджеста: %s", exc)
         return None

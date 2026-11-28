@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .storage import NewsStorage
-from .text_utils import score_news_importance, titles_are_similar
+from .text_utils import _fold_yo, score_news_importance, titles_are_similar, truncate_text
 
 logger = logging.getLogger(__name__)
 
@@ -147,17 +147,42 @@ def build_morning_brief(weather: WeatherSummary | None) -> str | None:
     return "\n".join(lines)
 
 
-def build_evening_digest(
+_DIGEST_EMOJI_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("бпла", "ракетн", "пво", "беспилот", "сирен"), "⚠️"),
+    (("пожар", "взрыв", "обруш", "эвакуац", "чп", "погиб", "пострад", "уголовн", "суд"), "🚨"),
+    (("отоплен", "водоснаб", "котельн", "тепло", "без воды", "без света", "отключ", "жкх", "жк"), "🏠"),
+    (("дтп", "авар", "столкнов", "перекры", "пробк"), "🚗"),
+    (("автобус", "маршрут", "транспорт", "трамва", "троллейбус", "вокзал", "поезд"), "🚌"),
+    (("дорог", "мост", "ремонт", "благоустр", "сквер", "парк", "набережн", "светофор"), "🏙"),
+    (("мэр", "губернатор", "дума", "правительств", "бюджет", "закон", "администрац"), "🏛"),
+    (("школ", "университ", "вгу", "вгту", "студент", "ученик", "детск"), "🎓"),
+    (("больниц", "врач", "медицин", "поликлиник", "здрав"), "🏥"),
+    (("погод", "мороз", "снег", "гололед", "дожд", "ветер", "температур"), "🌦"),
+    (("факел", "буран", "матч", "спорт", "турнир", "чемпион"), "⚽"),
+    (("театр", "концерт", "выставк", "фестивал", "музе"), "🎭"),
+    (("экономик", "завод", "бизнес", "инвестиц", "цен", "рубл"), "💼"),
+)
+
+
+def _pick_digest_emoji(title: str) -> str:
+    folded = _fold_yo(title)
+    for keywords, emoji in _DIGEST_EMOJI_RULES:
+        if any(kw in folded for kw in keywords):
+            return emoji
+    return "🔹"
+
+
+def select_evening_digest_items(
     storage: NewsStorage,
     *,
     hours: int = 20,
     max_items: int = 5,
     min_items: int = 2,
-) -> str | None:
-    """Формирует вечерний дайджест самых важных новостей Воронежа за день."""
+) -> list[str]:
+    """Отбирает самые важные неповторяющиеся заголовки Воронежа за последние N часов."""
     rows = storage.get_posted_since(hours=hours, limit=40)
     if len(rows) < min_items:
-        return None
+        return []
 
     scored: list[tuple[int, str]] = []
     for row in rows:
@@ -172,16 +197,73 @@ def build_evening_digest(
         scored.append((db_score, title))
 
     if len(scored) < min_items:
-        return None
+        return []
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    selected = scored[:max_items]
+    return [title for _, title in scored[:max_items]]
 
-    lines = ["🌙 <b>Воронеж. Главное за день</b>", ""]
-    for _, title in selected:
-        lines.append(f"• {html.escape(title, quote=False)}")
-    lines.extend(["", "🏷 #Воронеж #ИтогиДня"])
-    return "\n".join(lines)
+
+def format_evening_digest(
+    titles: list[str],
+    *,
+    date_label: str = "",
+    max_length: int = 1024,
+) -> str | None:
+    """Красиво оформляет вечерний дайджест «Главное за день» в HTML-формате Telegram."""
+    if not titles:
+        return None
+
+    date_suffix = f" • {html.escape(date_label, quote=False)}" if date_label else ""
+    header = (
+        f"🌙 <b>Воронеж. Главное за день{date_suffix}</b>\n"
+        "<i>Ключевые события города к этому часу:</i>"
+    )
+    footer = "🏷 #Воронеж #ИтогиДня"
+
+    def _render_entries(items: list[str], title_limit: int) -> str:
+        blocks: list[str] = [header]
+        for idx, raw_title in enumerate(items, start=1):
+            emoji = _pick_digest_emoji(raw_title)
+            short = truncate_text(raw_title, title_limit)
+            blocks.append(f"{emoji} <b>{idx}.</b> {html.escape(short, quote=False)}")
+        blocks.append(footer)
+        return "\n\n".join(blocks)
+
+    for title_limit in (180, 140, 110, 85):
+        rendered = _render_entries(titles, title_limit)
+        if len(rendered) <= max_length:
+            return rendered
+
+    # Если пунктов всё равно слишком много для лимита caption, сокращаем список с конца
+    trimmed = list(titles)
+    while len(trimmed) > 2:
+        trimmed.pop()
+        rendered = _render_entries(trimmed, 95)
+        if len(rendered) <= max_length:
+            return rendered
+
+    return _render_entries(trimmed, 75)[:max_length]
+
+
+def build_evening_digest(
+    storage: NewsStorage,
+    *,
+    hours: int = 20,
+    max_items: int = 5,
+    min_items: int = 2,
+    date_label: str = "",
+    max_length: int = 1024,
+) -> str | None:
+    """Формирует вечерний дайджест самых важных новостей Воронежа за день."""
+    selected = select_evening_digest_items(
+        storage,
+        hours=hours,
+        max_items=max_items,
+        min_items=min_items,
+    )
+    if not selected:
+        return None
+    return format_evening_digest(selected, date_label=date_label, max_length=max_length)
 
 
 def local_today_str(tz_name: str = "Europe/Moscow", now_utc: datetime | None = None) -> tuple[str, time]:

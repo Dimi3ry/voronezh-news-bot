@@ -15,6 +15,7 @@ from voronezh_news_bot.digest import (
     build_evening_digest,
     build_holiday_post,
     build_morning_brief,
+    format_evening_digest,
     get_holiday_for_date,
     is_evening_digest_window,
     is_holiday_post_window,
@@ -101,13 +102,45 @@ class DigestTests(unittest.TestCase):
             posted=True,
             telegram_message_id=2,
         )
-        digest = build_evening_digest(self.storage) or ""
-        self.assertIn("Воронеж. Главное за день", digest)
+        digest = build_evening_digest(self.storage, date_label="28 ноября") or ""
+        self.assertIn("Воронеж. Главное за день • 28 ноября", digest)
+        self.assertIn("Ключевые события города к этому часу:", digest)
+        self.assertIn("🏠 <b>1.</b>", digest)
+        self.assertIn("🏙 <b>2.</b>", digest)
         self.assertIn("#ИтогиДня", digest)
+        self.assertLessEqual(len(digest), 1024)
         self.assertLess(
             digest.index("отключили отопление"),
             digest.index("обновили светофоры"),
         )
+
+        # Проверка жёсткого лимита caption (<= 1024) при очень длинных заголовках
+        long_digest = format_evening_digest(
+            [f"Очень длинная новость №{i} в Воронеже " + ("подробности " * 25) for i in range(1, 6)],
+            date_label="28 ноября",
+        ) or ""
+        self.assertLessEqual(len(long_digest), 1024)
+        self.assertIn("#ИтогиДня", long_digest)
+
+        # Отправка вечернего дайджеста через бота прикрепляет фирменную карточку
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            Settings(
+                telegram_bot_token="123:TEST",
+                telegram_channel_id="@vrn_test",
+                enable_morning_brief=False,
+                enable_evening_digest=True,
+                db_path=self.db_path,
+            ),
+            [FeedSource(id="riavrn", name="РИА", url="https://riavrn.ru/rss/")],
+            self.storage,
+            _EmptyFetcher(),
+            tg,
+        )
+        evening_utc = datetime(2026, 11, 28, 18, 15, tzinfo=timezone.utc)  # 21:15 МСК
+        bot.maybe_send_scheduled_rubrics(now_utc=evening_utc)
+        self.assertEqual(len(tg.photos), 1)
+        self.assertEqual(tg.photos[0][2], "evening_digest.jpg")
 
     def test_windows_and_once_per_day_guard(self) -> None:
         self.assertTrue(is_morning_brief_window(time(7, 30)))
@@ -208,7 +241,11 @@ class DigestTests(unittest.TestCase):
     def test_branded_cards_render_valid_1200x675_jpegs(self) -> None:
         import io
         from PIL import Image
-        from voronezh_news_bot.card_renderer import render_holiday_card, render_morning_weather_card
+        from voronezh_news_bot.card_renderer import (
+            render_evening_digest_card,
+            render_holiday_card,
+            render_morning_weather_card,
+        )
 
         weather = WeatherSummary(
             temp_now=-1,
@@ -232,6 +269,19 @@ class DigestTests(unittest.TestCase):
         assert h_bytes is not None
         with Image.open(io.BytesIO(h_bytes)) as im2:
             self.assertEqual(im2.size, (1200, 675))
+
+        d_bytes = render_evening_digest_card(
+            [
+                "В Воронеже отключили отопление на улице Минской из-за аварии на теплосети",
+                "На Плехановской обновили светофоры и схему движения транспорта",
+                "Воронежский «Факел» одержал победу в домашнем матче Кубка России",
+            ],
+            "28 ноября",
+        )
+        self.assertIsNotNone(d_bytes)
+        assert d_bytes is not None
+        with Image.open(io.BytesIO(d_bytes)) as im3:
+            self.assertEqual(im3.size, (1200, 675))
 
 
 if __name__ == "__main__":

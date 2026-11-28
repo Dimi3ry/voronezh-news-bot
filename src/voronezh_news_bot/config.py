@@ -226,6 +226,7 @@ class Settings:
     include_timestamp: bool = False
     enable_morning_brief: bool = True
     enable_evening_digest: bool = True
+    enable_holiday_posts: bool = True
     quiet_hours_start: int | None = 0
     quiet_hours_end: int | None = 6
     disable_notification: bool = False
@@ -312,6 +313,7 @@ def load_settings(
         include_timestamp=_parse_bool(os.environ.get("INCLUDE_TIMESTAMP"), False),
         enable_morning_brief=_parse_bool(os.environ.get("ENABLE_MORNING_BRIEF"), True),
         enable_evening_digest=_parse_bool(os.environ.get("ENABLE_EVENING_DIGEST"), True),
+        enable_holiday_posts=_parse_bool(os.environ.get("ENABLE_HOLIDAY_POSTS"), True),
         quiet_hours_start=_parse_optional_hour(
             os.environ.get("QUIET_HOURS_START"),
             0,

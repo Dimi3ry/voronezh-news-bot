@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import logging
 from dataclasses import dataclass
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
@@ -207,3 +207,226 @@ def is_quiet_hours(local_t: time, start_hour: int | None, end_hour: int | None) 
     if start_hour < end_hour:
         return start_hour <= hour < end_hour
     return hour >= start_hour or hour < end_hour
+
+
+@dataclass(frozen=True, slots=True)
+class HolidayInfo:
+    """Описание праздничной даты для поздравления в канале."""
+
+    name: str
+    emoji: str
+    greeting: str
+    tag: str = "Праздник"
+
+
+_FIXED_HOLIDAYS: dict[tuple[int, int], HolidayInfo] = {
+    (1, 1): HolidayInfo(
+        "Новый год",
+        "🎄",
+        "С наступившим Новым годом, Воронеж! Пусть год принесёт мир, здоровье, тепло в дома и хорошие перемены.",
+        tag="НовыйГод",
+    ),
+    (1, 7): HolidayInfo(
+        "Рождество Христово",
+        "✨",
+        "Светлого Рождества, воронежцы! Мира, уюта, согласия и добра вашим семьям.",
+        tag="Рождество",
+    ),
+    (1, 14): HolidayInfo(
+        "Старый Новый год",
+        "❄️",
+        "Со Старым Новым годом! Пусть зима будет уютной, а год — добрым и удачным.",
+    ),
+    (1, 25): HolidayInfo(
+        "День освобождения Воронежа и День российского студенчества",
+        "🎗",
+        "25 января 1943 года Воронеж был полностью освобождён от немецко-фашистских захватчиков. "
+        "Вечная память защитникам города! А всех воронежских студентов и Татьян — с праздником!",
+        tag="Воронеж1943",
+    ),
+    (2, 23): HolidayInfo(
+        "День защитника Отечества",
+        "⭐️",
+        "С 23 Февраля! Благодарим всех, кто защищает страну и близких. "
+        "Крепкого здоровья, стойкости и мирного неба.",
+    ),
+    (3, 8): HolidayInfo(
+        "Международный женский день",
+        "🌷",
+        "С 8 Марта, прекрасные жительницы Воронежа! Весеннего настроения, радости, тепла и заботы близких.",
+    ),
+    (4, 12): HolidayInfo(
+        "День космонавтики",
+        "🚀",
+        "С Днём космонавтики! Воронеж внёс большой вклад в отечественную ракетно-космическую отрасль — "
+        "гордимся нашими инженерами и предприятиями.",
+    ),
+    (5, 1): HolidayInfo(
+        "Праздник Весны и Труда",
+        "🌸",
+        "С Первомаем, Воронеж! Солнечных выходных, сил, вдохновения и успехов во всех делах.",
+    ),
+    (5, 9): HolidayInfo(
+        "День Победы",
+        "🎗",
+        "С Днём Великой Победы! Низкий поклон ветеранам и труженикам тыла. "
+        "Помним и гордимся подвигом поколения победителей.",
+        tag="ДеньПобеды",
+    ),
+    (6, 1): HolidayInfo(
+        "День защиты детей",
+        "🎈",
+        "С Днём защиты детей! Пусть у каждого ребёнка в Воронеже будет счастливое, безопасное и светлое детство.",
+    ),
+    (6, 12): HolidayInfo(
+        "День России",
+        "🇷🇺",
+        "С Днём России! Мира, процветания и благополучия нашей стране и родному Воронежу.",
+        tag="ДеньРоссии",
+    ),
+    (6, 13): HolidayInfo(
+        "День образования Воронежской области",
+        "🏙",
+        "Поздравляем с Днём Воронежской области! Любимому региону — развития, уюта и добрых новостей.",
+        tag="ВоронежскаяОбласть",
+    ),
+    (7, 8): HolidayInfo(
+        "День семьи, любви и верности",
+        "🌼",
+        "С Днём семьи, любви и верности! Берегите родных и чаще проводите время вместе.",
+    ),
+    (8, 22): HolidayInfo(
+        "День Государственного флага России",
+        "🇷🇺",
+        "С Днём Государственного флага Российской Федерации!",
+    ),
+    (9, 1): HolidayInfo(
+        "День знаний",
+        "📚",
+        "С 1 Сентября! Поздравляем школьников, студентов, родителей и педагогов с началом учебного года.",
+    ),
+    (10, 5): HolidayInfo(
+        "День учителя",
+        "💐",
+        "С Днём учителя! Спасибо воронежским педагогам за терпение, знания и душевную теплоту.",
+    ),
+    (11, 4): HolidayInfo(
+        "День народного единства",
+        "🤝",
+        "С Днём народного единства! Взаимовыручки, уважения, мира и согласия каждому дому.",
+    ),
+    (12, 12): HolidayInfo(
+        "День Конституции Российской Федерации",
+        "📜",
+        "С Днём Конституции Российской Федерации!",
+    ),
+}
+
+
+def orthodox_easter_date(year: int) -> date:
+    """Вычисляет дату Православной Пасхи по григорианскому календарю (1900–2099)."""
+    a = year % 4
+    b = year % 7
+    c = year % 19
+    d = (19 * c + 15) % 30
+    e = (2 * a + 4 * b - d + 34) % 7
+    month = (d + e + 114) // 31
+    day = ((d + e + 114) % 31) + 1
+    return date(year, month, day) + timedelta(days=13)
+
+
+def _nth_weekday_of_month(year: int, month: int, weekday: int, n: int) -> date:
+    first = date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + timedelta(days=offset + (n - 1) * 7)
+
+
+def _last_weekday_of_month(year: int, month: int, weekday: int) -> date:
+    next_month = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    last_day = next_month - timedelta(days=1)
+    offset = (last_day.weekday() - weekday) % 7
+    return last_day - timedelta(days=offset)
+
+
+def get_holiday_for_date(target_date: date) -> HolidayInfo | None:
+    """Возвращает праздник России или Воронежа на заданную дату (фиксированный или переходящий)."""
+    matches: list[HolidayInfo] = []
+    fixed = _FIXED_HOLIDAYS.get((target_date.month, target_date.day))
+    if fixed is not None:
+        matches.append(fixed)
+
+    easter = orthodox_easter_date(target_date.year)
+    maslenitsa = easter - timedelta(days=49)
+    navy_day = _last_weekday_of_month(target_date.year, 7, 6)  # последнее воскресенье июля
+    voronezh_city_day = _nth_weekday_of_month(target_date.year, 9, 5, 3)  # 3-я суббота сентября
+    fathers_day = _nth_weekday_of_month(target_date.year, 10, 6, 3)  # 3-е воскресенье октября
+    mothers_day = _last_weekday_of_month(target_date.year, 11, 6)  # последнее воскресенье ноября
+
+    movable_map: dict[date, HolidayInfo] = {
+        easter: HolidayInfo(
+            "Светлая Пасха",
+            "🐣",
+            "Со Светлым праздником Пасхи! Мира, добра, душевного тепла и благополучия вашему дому.",
+            tag="Пасха",
+        ),
+        maslenitsa: HolidayInfo(
+            "Широкая Масленица и Прощёное воскресенье",
+            "🥞",
+            "С Прощёным воскресеньем и окончанием Масленицы! Вкусных блинов, мира и светлого настроения.",
+            tag="Масленица",
+        ),
+        navy_day: HolidayInfo(
+            "День Военно-Морского Флота",
+            "⚓️",
+            "С Днём ВМФ! Для Воронежа — колыбели русского регулярного флота — "
+            "это особенный праздник. Гордимся!",
+            tag="ДеньВМФ",
+        ),
+        voronezh_city_day: HolidayInfo(
+            "День города Воронежа",
+            "🏛",
+            "С Днём города, любимый Воронеж! Пусть наш город становится всё красивее, "
+            "удобнее и уютнее для жизни.",
+            tag="ДеньГорода",
+        ),
+        fathers_day: HolidayInfo(
+            "День отца",
+            "👨‍👧‍👦",
+            "С Днём отца! Здоровья, сил и гордости за своих детей всем папам Воронежа.",
+        ),
+        mothers_day: HolidayInfo(
+            "День матери",
+            "💐",
+            "С Днём матери! Спасибо всем мамам за любовь, заботу и тепло. "
+            "Не забудьте позвонить и обнять самых близких!",
+            tag="ДеньМатери",
+        ),
+    }
+    if target_date in movable_map:
+        matches.append(movable_map[target_date])
+
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    return HolidayInfo(
+        name=" и ".join(m.name for m in matches),
+        emoji=matches[0].emoji,
+        greeting="\n\n".join(m.greeting for m in matches),
+        tag=matches[0].tag,
+    )
+
+
+def build_holiday_post(holiday: HolidayInfo) -> str:
+    """Формирует HTML-поздравление с праздником для канала."""
+    title = html.escape(holiday.name, quote=False)
+    body = html.escape(holiday.greeting, quote=False)
+    return "\n\n".join([
+        f"{holiday.emoji} <b>Сегодня — {title}!</b>",
+        body,
+        f"🏷 #Воронеж #{holiday.tag}",
+    ])
+
+
+def is_holiday_post_window(local_t: time) -> bool:
+    return time(8, 0) <= local_t <= time(13, 0)

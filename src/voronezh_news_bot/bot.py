@@ -7,13 +7,17 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from .config import Settings
 from .digest import (
     build_evening_digest,
+    build_holiday_post,
     build_morning_brief,
     fetch_voronezh_weather,
+    get_holiday_for_date,
     is_evening_digest_window,
+    is_holiday_post_window,
     is_morning_brief_window,
     is_quiet_hours,
     local_today_str,
@@ -411,8 +415,37 @@ class VoronezhNewsBot:
         self._post_rubric_to_vk(text, "Вечерний дайджест")
         return text
 
+    def send_holiday_post(
+        self,
+        *,
+        dry_run: bool = False,
+        now_utc: datetime | None = None,
+    ) -> str | None:
+        """Публикует поздравление, если на текущую локальную дату выпадает праздник."""
+        utc_now = now_utc or datetime.now(timezone.utc)
+        local_date = utc_now.astimezone(ZoneInfo(self.settings.timezone)).date()
+        holiday = get_holiday_for_date(local_date)
+        if holiday is None:
+            return None
+        text = build_holiday_post(holiday)
+        if dry_run:
+            return text
+        if self.telegram is None:
+            raise RuntimeError("TelegramClient не настроен для отправки праздничного поста")
+        self.telegram.send_message(
+            self.settings.telegram_channel_id,
+            text,
+            disable_web_page_preview=True,
+            disable_notification=self.settings.disable_notification,
+        )
+        today_str, _ = local_today_str(self.settings.timezone, utc_now)
+        self.storage.set_state("last_holiday_post_date", today_str)
+        logger.info("Опубликовано поздравление с праздником '%s' (%s)", holiday.name, today_str)
+        self._post_rubric_to_vk(text, f"Праздник: {holiday.name}")
+        return text
+
     def maybe_send_scheduled_rubrics(self, *, now_utc: datetime | None = None) -> None:
-        """Отправляет утреннюю сводку или вечерний дайджест один раз в день в нужное время."""
+        """Отправляет утреннюю сводку, праздничное поздравление и вечерний дайджест по расписанию."""
         if self.telegram is None:
             return
         today_str, local_t = local_today_str(self.settings.timezone, now_utc)
@@ -425,6 +458,16 @@ class VoronezhNewsBot:
                 self.send_morning_brief(dry_run=False, now_utc=now_utc)
             except Exception as exc:
                 logger.warning("Ошибка отправки утренней сводки: %s", exc)
+
+        if (
+            self.settings.enable_holiday_posts
+            and is_holiday_post_window(local_t)
+            and self.storage.get_state("last_holiday_post_date") != today_str
+        ):
+            try:
+                self.send_holiday_post(dry_run=False, now_utc=now_utc)
+            except Exception as exc:
+                logger.warning("Ошибка отправки праздничного поста: %s", exc)
 
         if (
             self.settings.enable_evening_digest

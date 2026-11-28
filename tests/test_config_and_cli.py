@@ -50,6 +50,7 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertFalse(settings.include_timestamp)
                 self.assertTrue(settings.enable_morning_brief)
                 self.assertTrue(settings.enable_evening_digest)
+                self.assertTrue(settings.enable_holiday_posts)
                 self.assertEqual(settings.http_timeout_seconds, 28)
                 self.assertEqual(settings.http_retries, 2)
                 self.assertEqual(settings.quiet_hours_start, 0)

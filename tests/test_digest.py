@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,10 +13,14 @@ from voronezh_news_bot.config import Settings
 from voronezh_news_bot.digest import (
     WeatherSummary,
     build_evening_digest,
+    build_holiday_post,
     build_morning_brief,
+    get_holiday_for_date,
     is_evening_digest_window,
+    is_holiday_post_window,
     is_morning_brief_window,
     is_quiet_hours,
+    orthodox_easter_date,
 )
 from voronezh_news_bot.models import FeedSource, NewsItem
 from voronezh_news_bot.storage import NewsStorage
@@ -142,6 +146,57 @@ class DigestTests(unittest.TestCase):
 
         self.assertEqual(len(tg.sent), 1)
         self.assertIn("Доброе утро, Воронеж!", tg.sent[0][1])
+
+    def test_holidays_fixed_movable_and_once_per_day_guard(self) -> None:
+        self.assertEqual(orthodox_easter_date(2026), date(2026, 4, 12))
+        self.assertEqual(orthodox_easter_date(2027), date(2027, 5, 2))
+        self.assertIsNone(get_holiday_for_date(date(2026, 11, 28)))
+
+        # 29 ноября 2026 — последнее воскресенье ноября (День матери)
+        mothers = get_holiday_for_date(date(2026, 11, 29))
+        self.assertIsNotNone(mothers)
+        assert mothers is not None
+        self.assertEqual(mothers.name, "День матери")
+        self.assertIn("День матери", build_holiday_post(mothers))
+
+        # 19 сентября 2026 — 3-я суббота сентября (День города Воронежа)
+        city_day = get_holiday_for_date(date(2026, 9, 19))
+        self.assertIsNotNone(city_day)
+        assert city_day is not None
+        self.assertEqual(city_day.name, "День города Воронежа")
+
+        # 12 апреля 2026 совпадают День космонавтики и Светлая Пасха
+        combined = get_holiday_for_date(date(2026, 4, 12))
+        self.assertIsNotNone(combined)
+        assert combined is not None
+        self.assertIn("День космонавтики", combined.name)
+        self.assertIn("Светлая Пасха", combined.name)
+
+        self.assertTrue(is_holiday_post_window(time(9, 0)))
+        self.assertFalse(is_holiday_post_window(time(7, 30)))
+
+        settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@vrn_test",
+            enable_morning_brief=False,
+            enable_evening_digest=False,
+            enable_holiday_posts=True,
+            db_path=self.db_path,
+        )
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            settings,
+            [FeedSource(id="riavrn", name="РИА", url="https://riavrn.ru/rss/")],
+            self.storage,
+            _EmptyFetcher(),
+            tg,
+        )
+        # 2026-11-29 06:15 UTC = 09:15 МСК (День матери)
+        holiday_utc = datetime(2026, 11, 29, 6, 15, tzinfo=timezone.utc)
+        bot.maybe_send_scheduled_rubrics(now_utc=holiday_utc)
+        bot.maybe_send_scheduled_rubrics(now_utc=holiday_utc)
+        self.assertEqual(len(tg.sent), 1)
+        self.assertIn("День матери", tg.sent[0][1])
 
 
 if __name__ == "__main__":

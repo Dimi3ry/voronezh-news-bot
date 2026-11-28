@@ -145,6 +145,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Сформировать и отправить вечерний дайджест «Главное за день»",
     )
+    mode.add_argument(
+        "--holiday-post",
+        action="store_true",
+        help="Проверить сегодняшнюю праздничную дату и отправить поздравление",
+    )
     return parser
 
 
@@ -480,6 +485,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.evening_digest:
             text = bot.send_evening_digest(dry_run=args.dry_run)
             print(text or "Недостаточно новостей за сегодня для вечернего дайджеста.")
+            return 0
+
+        if args.holiday_post:
+            text = bot.send_holiday_post(dry_run=args.dry_run)
+            print(text or "Сегодня праздничных дат нет.")
             return 0
 
         if args.dry_run:

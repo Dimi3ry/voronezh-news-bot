@@ -157,6 +157,8 @@ class TextUtilsTests(unittest.TestCase):
         self.assertTrue(is_urgent_news("Две улицы в центре Воронежа остались без горячей воды и отопления"))
         hot_water_score, _ = score_news_importance("Горячую воду и отопление отключили в центре Воронежа")
         self.assertGreaterEqual(hot_water_score, 4)
+        holiday_score, _ = score_news_importance("Опубликована программа мероприятий на День города в Воронеже")
+        self.assertGreaterEqual(holiday_score, 2)
         self.assertFalse(is_urgent_news("В Воронеже открылся книжный клуб"))
         self.assertFalse(is_urgent_news("В Воронеже объявили ракетную опасность и включили сирены"))
         self.assertFalse(

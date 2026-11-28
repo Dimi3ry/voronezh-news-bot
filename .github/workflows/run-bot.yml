@@ -16,6 +16,7 @@ on:
           - dry-run
           - morning-brief
           - evening-digest
+          - holiday-post
 
 concurrency:
   group: voronezh-news-bot-runner
@@ -105,6 +106,7 @@ jobs:
           INCLUDE_TIMESTAMP: ${{ vars.INCLUDE_TIMESTAMP || 'false' }}
           ENABLE_MORNING_BRIEF: ${{ vars.ENABLE_MORNING_BRIEF || 'true' }}
           ENABLE_EVENING_DIGEST: ${{ vars.ENABLE_EVENING_DIGEST || 'true' }}
+          ENABLE_HOLIDAY_POSTS: ${{ vars.ENABLE_HOLIDAY_POSTS || 'true' }}
           QUIET_HOURS_START: ${{ vars.QUIET_HOURS_START || '0' }}
           QUIET_HOURS_END: ${{ vars.QUIET_HOURS_END || '6' }}
           HTTP_TIMEOUT_SECONDS: ${{ vars.HTTP_TIMEOUT_SECONDS || '28' }}
@@ -126,6 +128,9 @@ jobs:
               ;;
             evening-digest)
               python -m voronezh_news_bot --evening-digest
+              ;;
+            holiday-post)
+              python -m voronezh_news_bot --holiday-post
               ;;
             *)
               python -m voronezh_news_bot --once

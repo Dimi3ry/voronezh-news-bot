@@ -110,32 +110,33 @@ _OBLAST_ONLY_MARKERS = (
     "панинск",
 )
 
-_CATEGORY_EMOJI: tuple[tuple[str, str], ...] = (
-    ("происшеств", "🚨"),
-    ("чп", "🚨"),
-    ("криминал", "🚨"),
-    ("дтп", "🚗"),
-    ("спорт", "⚽"),
-    ("футбол", "⚽"),
-    ("хоккей", "🏒"),
-    ("бизнес", "💼"),
-    ("экономик", "💼"),
-    ("финанс", "💼"),
-    ("недвижим", "🏗"),
-    ("строит", "🏗"),
-    ("транспорт", "🚌"),
-    ("жкх", "🏠"),
-    ("город", "🏙"),
-    ("благоустр", "🌳"),
-    ("обществ", "📰"),
-    ("власт", "🏛"),
-    ("политик", "🏛"),
-    ("культур", "🎭"),
-    ("образован", "🎓"),
-    ("медицин", "🏥"),
-    ("здоров", "🏥"),
-    ("погод", "🌦"),
-    ("эколог", "🌿"),
+# (ключевые основы, эмодзи, человекочитаемый хэштег/бейдж темы)
+_TOPIC_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (
+        ("происшеств", "чп", "криминал", "пожар", "взрыв", "обруш", "эвакуац", "мчс", "пропав", "погиб"),
+        "🚨",
+        "Происшествия",
+    ),
+    (
+        ("жкх", "отоплен", "водоснаб", "котельн", "теплосет", "тепло", "без воды", "без света", "отключ", "рвк"),
+        "🏠",
+        "ЖКХ",
+    ),
+    (("дтп", "авар", "столкнов", "гибдд", "сбил", "врезал"), "🚗", "ДТП"),
+    (("транспорт", "автобус", "маршрут", "трамва", "троллейбус", "вокзал", "электрич", "поезд"), "🚌", "Транспорт"),
+    (("перекро", "перекрыт", "проезд", "движен", "светофор", "дорог", "мост", "разметк"), "🚦", "Дороги"),
+    (("хоккей", "буран"), "🏒", "Спорт"),
+    (("спорт", "футбол", "факел", "матч", "турнир", "чемпион"), "⚽", "Спорт"),
+    (("бизнес", "экономик", "финанс", "инвестиц", "завод", "предприят", "цен"), "💼", "Экономика"),
+    (("недвижим", "строит", "застрой", "ипотек", "дом"), "🏗", "Строительство"),
+    (("благоустр", "парк", "сквер", "набережн", "озелен"), "🌳", "Благоустройство"),
+    (("власт", "политик", "мэр", "губернатор", "дума", "правительств", "бюджет", "прокуратур", "суд"), "🏛", "Власть"),
+    (("культур", "театр", "выставк", "концерт", "фестивал", "музе", "праздн"), "🎭", "Культура"),
+    (("образован", "школ", "университ", "вгу", "вгту", "вгму", "студент", "ученик"), "🎓", "Образование"),
+    (("медицин", "здоров", "больниц", "поликлиник", "врач", "орви", "грипп"), "🏥", "Медицина"),
+    (("погод", "мороз", "снег", "гололед", "дожд", "ветер", "шторм", "температур"), "🌦", "Погода"),
+    (("эколог", "водохранилищ", "природ", "лес"), "🌿", "Экология"),
+    (("город", "обществ", "воронеж"), "🏙", "Город"),
 )
 
 _IMPORTANCE_POSITIVE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
@@ -471,15 +472,35 @@ def titles_are_similar(
     return seq_ratio >= max(threshold + 0.16, 0.80)
 
 
-def _pick_emoji(categories: list[str], title: str) -> str:
-    haystack = _fold_yo(" ".join(categories) + " " + title)
-    for prefix, emoji in _CATEGORY_EMOJI:
-        if prefix in haystack:
-            return emoji
-    return "📰"
+def _match_topic(categories: list[str], title: str, summary: str = "") -> tuple[str, str]:
+    primary = _fold_yo(" ".join(categories) + " " + title)
+    for keywords, emoji, label in _TOPIC_RULES:
+        if any(kw in primary for kw in keywords):
+            return emoji, label
+    if summary:
+        secondary = _fold_yo(summary)
+        for keywords, emoji, label in _TOPIC_RULES:
+            if any(kw in secondary for kw in keywords):
+                return emoji, label
+    return "📰", "Город"
 
 
-def build_hashtags(categories: list[str], default_tag: str = "Воронеж") -> list[str]:
+def _pick_emoji(categories: list[str], title: str, summary: str = "") -> str:
+    return _match_topic(categories, title, summary)[0]
+
+
+def pick_news_topic_label(categories: list[str], title: str, summary: str = "") -> str:
+    """Возвращает короткое название темы новости для карточки/хэштега."""
+    return _match_topic(categories, title, summary)[1]
+
+
+def build_hashtags(
+    categories: list[str],
+    default_tag: str = "Воронеж",
+    *,
+    title: str = "",
+    summary: str = "",
+) -> list[str]:
     """Формирует список до 3 аккуратных хэштегов без пробелов и спецсимволов."""
     tags: list[str] = []
     seen: set[str] = set()
@@ -501,6 +522,8 @@ def build_hashtags(categories: list[str], default_tag: str = "Воронеж") -
         if len(tags) >= 3:
             break
         _add(cat)
+    if len(tags) < 2 and (title or summary):
+        _add(pick_news_topic_label(categories, title, summary))
     return tags[:3]
 
 
@@ -787,6 +810,47 @@ def truncate_text(text: str, max_len: int) -> str:
     return f"{cut}…"
 
 
+_RE_SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
+
+
+def _strip_leading_title_duplicate(summary: str, raw_title: str) -> str:
+    if not summary or not raw_title:
+        return summary
+    if _fold_yo(summary) == _fold_yo(raw_title):
+        return ""
+    sentences = _RE_SENTENCE_SPLIT.split(summary.strip())
+    if len(sentences) >= 2 and titles_are_similar(sentences[0], raw_title, threshold=0.80):
+        return " ".join(sentences[1:]).strip()
+    return summary
+
+
+def _split_into_paragraphs(text: str, *, min_len_for_split: int = 165) -> str:
+    """Разбивает длинный сплошной анонс на 2 абзаца по границе предложения для лёгкого чтения."""
+    cleaned = text.strip()
+    if len(cleaned) < min_len_for_split or "\n" in cleaned:
+        return cleaned
+    sentences = _RE_SENTENCE_SPLIT.split(cleaned)
+    if len(sentences) < 2:
+        return cleaned
+
+    mid = len(cleaned) // 2
+    best_idx = 1
+    best_dist = len(cleaned)
+    acc = 0
+    for idx in range(len(sentences) - 1):
+        acc += len(sentences[idx]) + 1
+        dist = abs(acc - mid)
+        if dist < best_dist:
+            best_dist = dist
+            best_idx = idx + 1
+
+    first = " ".join(sentences[:best_idx]).strip()
+    second = " ".join(sentences[best_idx:]).strip()
+    if len(first) < 35 or len(second) < 35:
+        return cleaned
+    return f"{first}\n\n{second}"
+
+
 def _prepare_summary_and_addresses(
     item: NewsItem,
     *,
@@ -798,10 +862,11 @@ def _prepare_summary_and_addresses(
     summary_clean = item.summary.strip()
     if not include_source and summary_clean:
         summary_clean = clean_media_boilerplate(summary_clean)
-    if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
-        summary_clean = ""
+    summary_clean = _strip_leading_title_duplicate(summary_clean, raw_title)
 
     shown_summary = truncate_text(summary_clean, summary_budget) if (summary_clean and summary_budget >= 40) else ""
+    if shown_summary:
+        shown_summary = _split_into_paragraphs(shown_summary)
     combined_source = "\n".join(part for part in (item.summary, item.full_text) if part and part.strip())
     address_snippet = extract_street_snippet(
         combined_source,
@@ -821,7 +886,7 @@ def format_telegram_post(
     include_timestamp: bool = False,
 ) -> str:
     """Формирует HTML-сообщение для Telegram в рамках лимита символов."""
-    emoji = _pick_emoji(item.categories, item.title)
+    emoji = _pick_emoji(item.categories, item.title, item.summary)
 
     time_only = ""
     if include_timestamp and item.published_at is not None:
@@ -831,7 +896,12 @@ def format_telegram_post(
         except Exception:
             time_only = ""
 
-    tags = build_hashtags(item.categories, item.default_tag)
+    tags = build_hashtags(
+        item.categories,
+        item.default_tag,
+        title=item.title,
+        summary=item.summary,
+    )
     tags_line = f"🏷 {' '.join(tags)}" if tags else ""
 
     if include_source:
@@ -892,7 +962,11 @@ def format_telegram_post(
         address_budget=address_budget,
     )
 
-    address_block = f"📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}" if address_snippet else ""
+    address_block = (
+        f"<blockquote>📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}</blockquote>"
+        if address_snippet
+        else ""
+    )
     if address_block and shown_summary:
         # Оставляем гарантированное место для адреса, чтобы его не вытеснил длинный анонс
         remaining_for_summary = avail_body - len(address_block) - 4
@@ -906,7 +980,9 @@ def format_telegram_post(
                     address_budget=address_budget,
                 )
                 address_block = (
-                    f"📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}" if address_snippet else ""
+                    f"<blockquote>📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}</blockquote>"
+                    if address_snippet
+                    else ""
                 )
             else:
                 shown_summary = ""
@@ -926,7 +1002,7 @@ def format_telegram_post(
         and len(address_snippet) > 30
     ):
         address_snippet = truncate_text(address_snippet, len(address_snippet) - 20)
-        address_block = f"📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}"
+        address_block = f"<blockquote>📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}</blockquote>"
 
     result = _join_sections(header, escaped_summary, address_block, footer)
     if len(result) > max_length:
@@ -943,7 +1019,7 @@ def format_vk_post(
     include_timestamp: bool = False,
 ) -> str:
     """Формирует текстовый пост для стены сообщества ВКонтакте (без HTML-разметки)."""
-    emoji = _pick_emoji(item.categories, item.title)
+    emoji = _pick_emoji(item.categories, item.title, item.summary)
 
     time_only = ""
     if include_timestamp and item.published_at is not None:
@@ -953,7 +1029,12 @@ def format_vk_post(
         except Exception:
             time_only = ""
 
-    tags = build_hashtags(item.categories, item.default_tag)
+    tags = build_hashtags(
+        item.categories,
+        item.default_tag,
+        title=item.title,
+        summary=item.summary,
+    )
     tags_line = f"🏷 {' '.join(tags)}" if tags else ""
 
     if include_source:
@@ -999,5 +1080,5 @@ def format_vk_post(
 def telegram_html_to_vk_text(html_text: str) -> str:
     """Преобразует HTML-пост Telegram (утренняя сводка/дайджест) в чистый текст для ВК."""
     text = re.sub(r"<a\s+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", r"\2 (\1)", html_text, flags=re.I | re.S)
-    text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre)>", "", text, flags=re.I)
+    text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre|blockquote)>", "", text, flags=re.I)
     return html.unescape(text).strip()

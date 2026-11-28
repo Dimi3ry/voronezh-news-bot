@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 import requests
@@ -238,10 +239,17 @@ class TelegramClient:
         include_timestamp: bool = False,
         disable_notification: bool = False,
         tz_name: str = "Europe/Moscow",
+        card_factory: Callable[[], bytes | None] | None = None,
     ) -> int:
-        """Публикует новость в канал с картинкой или как текстовый пост."""
-        if send_images and item.image_url:
-            prepared = self.download_and_prepare_image(item.image_url)
+        """Публикует новость в канал с картинкой, фирменной карточкой-заглушкой или текстом."""
+        if send_images:
+            prepared: tuple[bytes, str] | None = (
+                self.download_and_prepare_image(item.image_url) if item.image_url else None
+            )
+            if prepared is None and card_factory is not None:
+                card_bytes = card_factory()
+                if card_bytes is not None:
+                    prepared = (card_bytes, "news_card.jpg")
             if prepared is not None:
                 photo_bytes, filename = prepared
                 caption = format_telegram_post(

@@ -7,12 +7,14 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from .card_renderer import (
     render_evening_digest_card,
     render_holiday_card,
     render_morning_weather_card,
+    render_news_card,
 )
 from .config import Settings
 from .digest import (
@@ -322,6 +324,11 @@ class VoronezhNewsBot:
                 raise RuntimeError("TelegramClient не настроен для боевой публикации")
 
             try:
+                card_factory = None
+                if self.settings.enable_branded_cards:
+                    local_dt = (item.published_at or now).astimezone(ZoneInfo(self.settings.timezone))
+                    card_factory = partial(render_news_card, item, _format_ru_date(local_dt))
+
                 msg_id = self.telegram.publish_news_item(
                     self.settings.telegram_channel_id,
                     item,
@@ -330,6 +337,7 @@ class VoronezhNewsBot:
                     include_timestamp=self.settings.include_timestamp,
                     disable_notification=self.settings.disable_notification,
                     tz_name=self.settings.timezone,
+                    card_factory=card_factory,
                 )
                 self.storage.record_item(item, posted=True, telegram_message_id=msg_id)
                 report.posted += 1
@@ -345,6 +353,7 @@ class VoronezhNewsBot:
                             include_source=self.settings.include_source,
                             include_timestamp=self.settings.include_timestamp,
                             tz_name=self.settings.timezone,
+                            card_factory=card_factory,
                         )
                         report.vk_posted += 1
                         self._clear_alert("vk_auth_err")

@@ -247,6 +247,33 @@ class TextUtilsTests(unittest.TestCase):
             "Работы на ул. Остужева, 5.",
         )
 
+    def test_smart_emoji_hashtags_dedup_sentence_and_paragraphs(self) -> None:
+        bus_item = NewsItem(
+            source_id="moe",
+            source_name="МОЁ! Online",
+            title="В Воронеже запустили новые автобусы на маршрут №90",
+            url="https://example.org/bus",
+            canonical_url="https://example.org/bus",
+            guid="bus1",
+            summary=(
+                "В Воронеже запустили новые автобусы на маршрут №90. "
+                "Первые машины уже вышли на линию утром в субботу и перевозят пассажиров по расписанию. "
+                "На всех бортах установили бесконтактные валидаторы и камеры наблюдения в салоне."
+            ),
+        )
+        post = format_telegram_post(bus_item, max_length=1024)
+        self.assertTrue(post.startswith("🚌 <b>"))
+        self.assertIn("#Транспорт", post)
+        # Повторяющееся первое предложение из анонса не дублирует заголовок
+        self.assertEqual(post.count("запустили новые автобусы"), 1)
+        # Длинный анонс разбивается на 2 абзаца
+        self.assertIn("в салоне.", post)
+        self.assertIn("\n\nНа всех бортах", post)
+        self.assertEqual(
+            telegram_html_to_vk_text("<blockquote>📍 <b>Адреса:</b> ул. Мира, 5</blockquote>"),
+            "📍 Адреса: ул. Мира, 5",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

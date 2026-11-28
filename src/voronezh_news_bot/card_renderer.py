@@ -9,6 +9,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from .digest import HolidayInfo, WeatherSummary
+from .models import NewsItem
+from .text_utils import clean_media_boilerplate, pick_news_topic_label
 
 logger = logging.getLogger(__name__)
 
@@ -65,16 +67,29 @@ def _wrap_text(
     words = text.split()
     lines: list[str] = []
     current = ""
-    for word in words:
+    idx = 0
+    while idx < len(words):
+        word = words[idx]
         candidate = f"{current} {word}".strip() if current else word
         bbox = draw.textbbox((0, 0), candidate, font=font)
         if (bbox[2] - bbox[0]) <= max_width or not current:
             current = candidate
+            idx += 1
         else:
+            if len(lines) >= max_lines - 1:
+                # Дозаполняем последнюю строку и ставим многоточие, если текст не влез целиком
+                trimmed = current
+                while trimmed:
+                    t_box = draw.textbbox((0, 0), f"{trimmed}…", font=font)
+                    if (t_box[2] - t_box[0]) <= max_width or " " not in trimmed:
+                        break
+                    trimmed = trimmed.rsplit(" ", 1)[0]
+                lines.append(f"{trimmed.rstrip(' ,;:-')}…")
+                current = ""
+                break
             lines.append(current)
             current = word
-            if len(lines) >= max_lines - 1:
-                break
+            idx += 1
     if current and len(lines) < max_lines:
         lines.append(current)
     return lines
@@ -332,4 +347,51 @@ def render_evening_digest_card(
         return buf.getvalue()
     except Exception as exc:
         logger.warning("Не удалось сгенерировать карточку вечернего дайджеста: %s", exc)
+        return None
+
+
+def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
+    """Рендерит фирменную новостную карточку (1200x675 JPEG) для постов без фото."""
+    try:
+        img, draw = _create_brand_canvas()
+        _draw_brand_header(draw, date_label)
+
+        font_badge = _load_font(22, bold=True)
+        font_title = _load_font(46, bold=True)
+        font_sub = _load_font(26, bold=False)
+
+        if item.is_urgent:
+            badge_text = "СРОЧНО"
+            badge_bg = _CORAL
+            badge_fg = _NAVY_DARK
+        else:
+            topic = pick_news_topic_label(item.categories, item.title, item.summary)
+            badge_text = topic.upper()
+            badge_bg = (32, 56, 90)
+            badge_fg = _GOLD
+
+        b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
+        bw = (b_box[2] - b_box[0]) + 36
+        draw.rounded_rectangle([72, 146, 72 + bw, 188], radius=21, fill=badge_bg)
+        draw.text((90, 154), badge_text, font=font_badge, fill=badge_fg)
+
+        lines = _wrap_text(draw, item.title.strip(), font_title, max_width=1040, max_lines=4)
+        y = 218
+        for line in lines:
+            draw.text((72, y), line, font=font_title, fill=_WHITE)
+            y += 60
+
+        accent_y = y + 18
+        draw.line([(72, accent_y), (260, accent_y)], fill=_CORAL, width=5)
+
+        lead = clean_media_boilerplate(item.summary.strip())
+        if lead and lead.casefold() != item.title.strip().casefold() and accent_y + 42 < 580:
+            fitted_lead = _truncate_line_to_width(draw, lead, font_sub, max_width=1040)
+            draw.text((72, accent_y + 34), fitted_lead, font=font_sub, fill=_MUTED)
+
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.warning("Не удалось сгенерировать карточку новости: %s", exc)
         return None

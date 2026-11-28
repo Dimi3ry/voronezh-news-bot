@@ -245,6 +245,7 @@ class DigestTests(unittest.TestCase):
             render_evening_digest_card,
             render_holiday_card,
             render_morning_weather_card,
+            render_news_card,
         )
 
         weather = WeatherSummary(
@@ -282,6 +283,24 @@ class DigestTests(unittest.TestCase):
         assert d_bytes is not None
         with Image.open(io.BytesIO(d_bytes)) as im3:
             self.assertEqual(im3.size, (1200, 675))
+
+        news_bytes = render_news_card(
+            NewsItem(
+                source_id="rvk_voronezh",
+                source_name="РВК-Воронеж",
+                title="В Коминтерновском районе Воронежа отключили холодную воду на нескольких улицах",
+                url="https://example.org/n1",
+                canonical_url="https://example.org/n1",
+                guid="n1",
+                summary="Аварийные бригады уже приступили к ремонту на трубопроводе.",
+                is_urgent=True,
+            ),
+            "28 ноября",
+        )
+        self.assertIsNotNone(news_bytes)
+        assert news_bytes is not None
+        with Image.open(io.BytesIO(news_bytes)) as im4:
+            self.assertEqual(im4.size, (1200, 675))
 
 
 if __name__ == "__main__":

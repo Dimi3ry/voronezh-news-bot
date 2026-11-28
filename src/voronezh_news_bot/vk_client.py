@@ -8,6 +8,7 @@ import logging
 import re
 import secrets
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -548,8 +549,9 @@ class VKClient:
         include_source: bool = False,
         include_timestamp: bool = False,
         tz_name: str = "Europe/Moscow",
+        card_factory: Callable[[], bytes | None] | None = None,
     ) -> int:
-        """Публикует новость (с фото при наличии) на стену сообщества ВКонтакте."""
+        """Публикует новость (с фото или карточкой при наличии) на стену сообщества ВКонтакте."""
         gid = self.resolve_group_id()
         message = format_vk_post(
             item,
@@ -559,11 +561,22 @@ class VKClient:
         )
 
         attachment: str | None = None
-        if send_images and item.image_url:
-            prepared = download_and_prepare_image(self._session, item.image_url, timeout=self.timeout)
-            if prepared is None:
-                logger.warning("Не удалось скачать/подготовить фото для ВК (%s), публикую текстом.", item.image_url)
-            else:
+        if send_images:
+            prepared = (
+                download_and_prepare_image(self._session, item.image_url, timeout=self.timeout)
+                if item.image_url
+                else None
+            )
+            if prepared is None and item.image_url:
+                logger.warning(
+                    "Не удалось скачать/подготовить фото для ВК (%s), пробую запасной вариант.",
+                    item.image_url,
+                )
+            if prepared is None and card_factory is not None:
+                card_bytes = card_factory()
+                if card_bytes is not None:
+                    prepared = (card_bytes, "news_card.jpg")
+            if prepared is not None:
                 photo_bytes, filename = prepared
                 try:
                     attachment = self.upload_wall_photo(photo_bytes, filename, gid)

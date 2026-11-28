@@ -126,6 +126,31 @@ class TelegramClientTests(unittest.TestCase):
         self.assertEqual(msg_id, 99)
         sleep_mock.assert_called_once_with(2)
 
+    def test_uses_branded_card_factory_when_no_image_url(self) -> None:
+        session = _FakeSession(
+            get_responses=[],
+            post_responses=[_FakeResponse(200, json_data={"ok": True, "result": {"message_id": 105}})],
+        )
+        client = TelegramClient("123:ABC", session=session)
+        item = NewsItem(
+            source_id="rvk_voronezh",
+            source_name="РВК-Воронеж",
+            title="В Воронеже отключили холодную воду на улице Минской",
+            url="https://example.org/105",
+            canonical_url="https://example.org/105",
+            guid="105",
+            image_url=None,
+        )
+        msg_id = client.publish_news_item(
+            "@voronezh_test",
+            item,
+            card_factory=lambda: b"FAKE_CARD_JPEG",
+        )
+        self.assertEqual(msg_id, 105)
+        url, _, files = session.post_calls[0]
+        self.assertTrue(url.endswith("/sendPhoto"))
+        self.assertEqual(files["photo"][0], "news_card.jpg")
+
 
 if __name__ == "__main__":
     unittest.main()

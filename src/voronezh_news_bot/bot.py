@@ -240,6 +240,7 @@ class VoronezhNewsBot:
                 if (
                     self.settings.enable_low_importance_fallback
                     and item.importance_score >= self.settings.fallback_min_score
+                    and not any("реклама" in r for r in item.importance_reasons)
                 ):
                     fallback_pool.append(item)
                 report.low_importance_skipped += 1
@@ -262,33 +263,30 @@ class VoronezhNewsBot:
             report.seeded_skipped += len(to_seed)
         else:
             to_publish = candidates[: self.settings.max_posts_per_cycle]
-            if (
-                not to_publish
-                and self.settings.enable_low_importance_fallback
-                and fallback_pool
-            ):
-                latest_posted_at = self.storage.get_latest_posted_at()
-                idle_ok = (
-                    self.settings.fallback_idle_minutes <= 0
-                    or latest_posted_at is None
-                    or (now - latest_posted_at) >= timedelta(minutes=self.settings.fallback_idle_minutes)
+
+        if not to_publish and self.settings.enable_low_importance_fallback and fallback_pool:
+            latest_posted_at = self.storage.get_latest_posted_at() if already_initialized else None
+            idle_ok = (
+                self.settings.fallback_idle_minutes <= 0
+                or latest_posted_at is None
+                or (now - latest_posted_at) >= timedelta(minutes=self.settings.fallback_idle_minutes)
+            )
+            if idle_ok:
+                fallback_pool.sort(
+                    key=lambda item: (
+                        item.importance_score,
+                        1 if item.image_url else 0,
+                        item.published_at or epoch,
+                    ),
+                    reverse=True,
                 )
-                if idle_ok:
-                    fallback_pool.sort(
-                        key=lambda item: (
-                            item.importance_score,
-                            1 if item.image_url else 0,
-                            item.published_at or epoch,
-                        ),
-                        reverse=True,
-                    )
-                    to_publish = [fallback_pool[0]]
-                    report.low_importance_skipped = max(0, report.low_importance_skipped - 1)
-                    logger.info(
-                        "Важных новостей нет — выбран 1 спокойный материал для поддержания ленты: %s (score=%+d)",
-                        fallback_pool[0].title,
-                        fallback_pool[0].importance_score,
-                    )
+                to_publish = [fallback_pool[0]]
+                report.low_importance_skipped = max(0, report.low_importance_skipped - 1)
+                logger.info(
+                    "Важных новостей нет — выбран 1 запасной материал: %s (score=%+d)",
+                    fallback_pool[0].title,
+                    fallback_pool[0].importance_score,
+                )
 
         # Публикуем выбранные новости в хронологическом порядке (от старых к новым)
         publish_ordered = sorted(

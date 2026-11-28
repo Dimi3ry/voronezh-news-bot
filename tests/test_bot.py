@@ -592,6 +592,83 @@ class BotWorkflowTests(unittest.TestCase):
         self.assertIsNone(again)
         self.assertEqual(len(tg.photos), 2)
 
+    def test_guaranteed_one_post_per_cycle_by_default(self) -> None:
+        now = datetime.now(timezone.utc)
+        default_settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@voronezh_news",
+            voronezh_scope="city",
+            post_delay_seconds=0.0,
+            quiet_hours_start=None,
+            quiet_hours_end=None,
+            db_path=self.db_path,
+        )
+        items_ria = [
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже отключили отопление на улице Минской",
+                url="https://riavrn.ru/news/imp1",
+                canonical_url="https://riavrn.ru/news/imp1",
+                guid="imp1",
+                published_at=now - timedelta(minutes=20),
+            ),
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже открыли новый каток в парке",
+                url="https://riavrn.ru/news/calm1",
+                canonical_url="https://riavrn.ru/news/calm1",
+                guid="calm1",
+                published_at=now - timedelta(minutes=10),
+            ),
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В школах Воронежа прошёл конкурс агитбригад",
+                url="https://riavrn.ru/news/soft1",
+                canonical_url="https://riavrn.ru/news/soft1",
+                guid="soft1",
+                published_at=now - timedelta(minutes=5),
+            ),
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="Реклама магазина в Воронеже erid: 12345",
+                url="https://riavrn.ru/news/ad1",
+                canonical_url="https://riavrn.ru/news/ad1",
+                guid="ad1",
+                published_at=now - timedelta(minutes=1),
+            ),
+        ]
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            default_settings,
+            self.sources[:1],
+            self.storage,
+            _FakeFetcher({"riavrn": items_ria}),
+            tg,
+        )
+
+        # 1-й запуск: выходит 1 важная новость
+        r1 = bot.run_once()
+        self.assertEqual(r1.posted, 1)
+        self.assertEqual(tg.published[0][1], "В Воронеже отключили отопление на улице Минской")
+
+        # 2-й запуск сразу следом: важных нет, выходит 1 спокойная (без 2-часового ожидания)
+        r2 = bot.run_once()
+        self.assertEqual(r2.posted, 1)
+        self.assertEqual(tg.published[1][1], "В Воронеже открыли новый каток в парке")
+
+        # 3-й запуск: спокойных тоже нет, выходит 1 лёгкая городская (-4), реклама всё ещё отбрасывается
+        r3 = bot.run_once()
+        self.assertEqual(r3.posted, 1)
+        self.assertEqual(tg.published[2][1], "В школах Воронежа прошёл конкурс агитбригад")
+
+        # 4-й запуск: осталась только реклама -> не публикуется
+        r4 = bot.run_once()
+        self.assertEqual(r4.posted, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

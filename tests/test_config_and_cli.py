@@ -60,8 +60,9 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertEqual(settings.quiet_hours_start, 0)
                 self.assertEqual(settings.quiet_hours_end, 6)
                 self.assertTrue(settings.enable_low_importance_fallback)
-                self.assertEqual(settings.fallback_min_score, 0)
-                self.assertEqual(settings.fallback_idle_minutes, 120)
+                self.assertEqual(settings.fallback_min_score, -5)
+                self.assertEqual(settings.fallback_idle_minutes, 0)
+                self.assertEqual(settings.max_posts_per_cycle, 1)
 
     def test_quiet_hours_can_be_disabled_or_customized(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

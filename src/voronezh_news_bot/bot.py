@@ -7,28 +7,21 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from functools import partial
 from zoneinfo import ZoneInfo
 
-from .card_renderer import (
-    render_evening_digest_card,
-    render_holiday_card,
-    render_morning_weather_card,
-    render_news_card,
-)
+from .card_renderer import render_evening_digest_card, render_holiday_card, render_morning_weather_card
 from .config import Settings
 from .digest import (
+    build_evening_digest,
     build_holiday_post,
     build_morning_brief,
     fetch_voronezh_weather,
-    format_evening_digest,
     get_holiday_for_date,
     is_evening_digest_window,
     is_holiday_post_window,
     is_morning_brief_window,
     is_quiet_hours,
     local_today_str,
-    select_evening_digest_items,
 )
 from .models import CycleReport, FeedSource, NewsItem
 from .rss_fetcher import RSSFetcher
@@ -324,11 +317,6 @@ class VoronezhNewsBot:
                 raise RuntimeError("TelegramClient не настроен для боевой публикации")
 
             try:
-                card_factory = None
-                if self.settings.enable_branded_cards:
-                    local_dt = (item.published_at or now).astimezone(ZoneInfo(self.settings.timezone))
-                    card_factory = partial(render_news_card, item, _format_ru_date(local_dt))
-
                 msg_id = self.telegram.publish_news_item(
                     self.settings.telegram_channel_id,
                     item,
@@ -337,7 +325,6 @@ class VoronezhNewsBot:
                     include_timestamp=self.settings.include_timestamp,
                     disable_notification=self.settings.disable_notification,
                     tz_name=self.settings.timezone,
-                    card_factory=card_factory,
                 )
                 self.storage.record_item(item, posted=True, telegram_message_id=msg_id)
                 report.posted += 1
@@ -353,7 +340,6 @@ class VoronezhNewsBot:
                             include_source=self.settings.include_source,
                             include_timestamp=self.settings.include_timestamp,
                             tz_name=self.settings.timezone,
-                            card_factory=card_factory,
                         )
                         report.vk_posted += 1
                         self._clear_alert("vk_auth_err")
@@ -520,15 +506,18 @@ class VoronezhNewsBot:
         utc_now = now_utc or datetime.now(timezone.utc)
         local_dt = utc_now.astimezone(ZoneInfo(self.settings.timezone))
         date_label = _format_ru_date(local_dt)
-
-        titles = select_evening_digest_items(self.storage)
-        text = format_evening_digest(titles, date_label=date_label)
+        text = build_evening_digest(self.storage, date_label=date_label)
         if not text:
             return None
         if dry_run:
             return text
+        bullet_count = sum(
+            1
+            for line in text.splitlines()[3:]
+            if line and not line.startswith(("Спокойного", "🏷"))
+        )
         card_bytes = (
-            render_evening_digest_card(titles, date_label)
+            render_evening_digest_card(bullet_count, date_label)
             if self.settings.enable_branded_cards
             else None
         )
@@ -536,12 +525,7 @@ class VoronezhNewsBot:
         today_str, _ = local_today_str(self.settings.timezone, utc_now)
         self.storage.set_state("last_evening_digest_date", today_str)
         logger.info("Опубликован вечерний дайджест Воронежа (%s)", today_str)
-        self._post_rubric_to_vk(
-            text,
-            "Вечерний дайджест",
-            photo_bytes=card_bytes,
-            filename="evening_digest.jpg",
-        )
+        self._post_rubric_to_vk(text, "Вечерний дайджест", photo_bytes=card_bytes, filename="evening_digest.jpg")
         return text
 
     def send_holiday_post(

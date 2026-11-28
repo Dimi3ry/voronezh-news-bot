@@ -1,4 +1,4 @@
-"""Генерация брендированных изображений-карточек для утренней сводки, дайджеста и праздников."""
+"""Генерация брендированных изображений-карточек для утренней сводки и праздников."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from .digest import HolidayInfo, WeatherSummary
-from .models import NewsItem
-from .text_utils import clean_media_boilerplate, pick_news_topic_label
 
 logger = logging.getLogger(__name__)
 
@@ -67,29 +65,16 @@ def _wrap_text(
     words = text.split()
     lines: list[str] = []
     current = ""
-    idx = 0
-    while idx < len(words):
-        word = words[idx]
+    for word in words:
         candidate = f"{current} {word}".strip() if current else word
         bbox = draw.textbbox((0, 0), candidate, font=font)
         if (bbox[2] - bbox[0]) <= max_width or not current:
             current = candidate
-            idx += 1
         else:
-            if len(lines) >= max_lines - 1:
-                # Дозаполняем последнюю строку и ставим многоточие, если текст не влез целиком
-                trimmed = current
-                while trimmed:
-                    t_box = draw.textbbox((0, 0), f"{trimmed}…", font=font)
-                    if (t_box[2] - t_box[0]) <= max_width or " " not in trimmed:
-                        break
-                    trimmed = trimmed.rsplit(" ", 1)[0]
-                lines.append(f"{trimmed.rstrip(' ,;:-')}…")
-                current = ""
-                break
             lines.append(current)
             current = word
-            idx += 1
+            if len(lines) >= max_lines - 1:
+                break
     if current and len(lines) < max_lines:
         lines.append(current)
     return lines
@@ -259,139 +244,54 @@ def render_holiday_card(holiday: HolidayInfo, date_label: str = "") -> bytes | N
         return None
 
 
-def _draw_evening_moon_glyph(draw: ImageDraw.ImageDraw, cx: int, cy: int) -> None:
-    """Рисует декоративный полумесяц со звёздами для вечерней карточки дайджеста."""
-    # Полумесяц (вырез в цвет внутреннего декоративного круга канвы)
-    draw.ellipse([cx - 42, cy - 42, cx + 42, cy + 42], fill=_GOLD)
-    draw.ellipse([cx - 18, cy - 52, cx + 60, cy + 26], fill=(64, 48, 72))
-    # Небольшие вечерние звёзды рядом
-    for sx, sy, r in ((cx - 62, cy - 32, 4), (cx - 50, cy + 34, 3), (cx + 42, cy + 36, 5), (cx - 10, cy - 62, 3)):
-        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_CORAL_LIGHT)
+def _plural_ru_events(count: int) -> str:
+    mod10 = count % 10
+    mod100 = count % 100
+    if mod10 == 1 and mod100 != 11:
+        return "событие"
+    if 2 <= mod10 <= 4 and not (12 <= mod100 <= 14):
+        return "события"
+    return "событий"
 
 
-def _truncate_line_to_width(
-    draw: ImageDraw.ImageDraw,
-    text: str,
-    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
-    max_width: int,
-) -> str:
-    cleaned = " ".join(text.split())
-    bbox = draw.textbbox((0, 0), cleaned, font=font)
-    if (bbox[2] - bbox[0]) <= max_width:
-        return cleaned
-    words = cleaned.split()
-    acc = ""
-    for word in words:
-        cand = f"{acc} {word}".strip() if acc else word
-        c_box = draw.textbbox((0, 0), f"{cand}…", font=font)
-        if (c_box[2] - c_box[0]) <= max_width or not acc:
-            acc = cand
-        else:
-            break
-    return f"{acc.rstrip(' ,;:-')}…"
-
-
-def render_evening_digest_card(
-    titles: list[str],
-    date_label: str = "",
-) -> bytes | None:
-    """Рендерит фирменную карточку вечернего дайджеста «Главное за день» (1200x675 JPEG)."""
-    if not titles:
-        return None
+def render_evening_digest_card(event_count: int = 5, date_label: str = "") -> bytes | None:
+    """Рендерит фирменную вечернюю карточку «Главное за день» (1200x675 JPEG)."""
     try:
         img, draw = _create_brand_canvas()
         _draw_brand_header(draw, date_label)
-        _draw_evening_moon_glyph(draw, 1025, 192)
 
-        font_badge = _load_font(22, bold=True)
-        font_title = _load_font(54, bold=True)
-        font_num = _load_font(24, bold=True)
-        font_item = _load_font(25, bold=False)
+        # Вечерний золотой полумесяц и звёзды справа
+        moon_cx, moon_cy, r = 985, 290, 68
+        draw.ellipse([moon_cx - r, moon_cy - r, moon_cx + r, moon_cy + r], fill=_GOLD)
+        draw.ellipse([moon_cx - r + 32, moon_cy - r - 18, moon_cx + r + 32, moon_cy + r - 18], fill=(64, 48, 72))
+        for sx, sy, sr in ((880, 195, 5), (1085, 210, 4), (915, 415, 4), (1055, 390, 5), (820, 320, 3)):
+            draw.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=_GOLD)
+
+        font_badge = _load_font(24, bold=True)
+        font_title = _load_font(64, bold=True)
+        font_sub = _load_font(30, bold=False)
+        font_pill = _load_font(26, bold=False)
 
         badge_text = "ИТОГИ ДНЯ"
         b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
-        bw = (b_box[2] - b_box[0]) + 34
-        draw.rounded_rectangle([72, 134, 72 + bw, 174], radius=20, fill=(32, 56, 90))
-        draw.text((89, 141), badge_text, font=font_badge, fill=_GOLD)
-
-        draw.text((72, 188), "Главное за день", font=font_title, fill=_WHITE)
-        draw.line([(72, 268), (260, 268)], fill=_CORAL, width=5)
-
-        preview_titles = titles[:3]
-        y = 300
-        card_left = 72
-        card_right = 1128
-        for idx, raw_title in enumerate(preview_titles, start=1):
-            draw.rounded_rectangle(
-                [card_left, y, card_right, y + 84],
-                radius=18,
-                fill=(22, 40, 68),
-            )
-            # Коралловый бейдж с номером 01 / 02 / 03
-            draw.rounded_rectangle(
-                [card_left + 18, y + 20, card_left + 72, y + 64],
-                radius=12,
-                fill=_CORAL,
-            )
-            num_label = f"0{idx}"
-            n_box = draw.textbbox((0, 0), num_label, font=font_num)
-            nw = n_box[2] - n_box[0]
-            draw.text((card_left + 45 - nw // 2, y + 27), num_label, font=font_num, fill=_NAVY_DARK)
-
-            fitted = _truncate_line_to_width(draw, raw_title, font_item, max_width=940)
-            draw.text((card_left + 92, y + 26), fitted, font=font_item, fill=_WHITE)
-            y += 102
-
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=92, optimize=True)
-        return buf.getvalue()
-    except Exception as exc:
-        logger.warning("Не удалось сгенерировать карточку вечернего дайджеста: %s", exc)
-        return None
-
-
-def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
-    """Рендерит фирменную новостную карточку (1200x675 JPEG) для постов без фото."""
-    try:
-        img, draw = _create_brand_canvas()
-        _draw_brand_header(draw, date_label)
-
-        font_badge = _load_font(22, bold=True)
-        font_title = _load_font(46, bold=True)
-        font_sub = _load_font(26, bold=False)
-
-        if item.is_urgent:
-            badge_text = "СРОЧНО"
-            badge_bg = _CORAL
-            badge_fg = _NAVY_DARK
-        else:
-            topic = pick_news_topic_label(item.categories, item.title, item.summary)
-            badge_text = topic.upper()
-            badge_bg = (32, 56, 90)
-            badge_fg = _GOLD
-
-        b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
         bw = (b_box[2] - b_box[0]) + 36
-        draw.rounded_rectangle([72, 146, 72 + bw, 188], radius=21, fill=badge_bg)
-        draw.text((90, 154), badge_text, font=font_badge, fill=badge_fg)
+        draw.rounded_rectangle([72, 156, 72 + bw, 202], radius=23, fill=(32, 56, 90))
+        draw.text((90, 165), badge_text, font=font_badge, fill=_GOLD)
 
-        lines = _wrap_text(draw, item.title.strip(), font_title, max_width=1040, max_lines=4)
-        y = 218
-        for line in lines:
-            draw.text((72, y), line, font=font_title, fill=_WHITE)
-            y += 60
+        draw.text((72, 224), "Главное за день", font=font_title, fill=_WHITE)
+        draw.line([(72, 314), (310, 314)], fill=_CORAL, width=5)
+        draw.text((72, 342), "Ключевые новости и события Воронежа", font=font_sub, fill=_MUTED)
 
-        accent_y = y + 18
-        draw.line([(72, accent_y), (260, accent_y)], fill=_CORAL, width=5)
-
-        lead = clean_media_boilerplate(item.summary.strip())
-        if lead and lead.casefold() != item.title.strip().casefold() and accent_y + 42 < 580:
-            fitted_lead = _truncate_line_to_width(draw, lead, font_sub, max_width=1040)
-            draw.text((72, accent_y + 34), fitted_lead, font=font_sub, fill=_MUTED)
+        count_val = max(1, event_count)
+        summary_pill = f"В подборке: {count_val} главных {_plural_ru_events(count_val)}"
+        p_box = draw.textbbox((0, 0), summary_pill, font=font_pill)
+        pw = (p_box[2] - p_box[0]) + 40
+        draw.rounded_rectangle([72, 466, 72 + pw, 522], radius=18, fill=(24, 44, 74))
+        draw.text((92, 480), summary_pill, font=font_pill, fill=_WHITE)
 
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92, optimize=True)
         return buf.getvalue()
     except Exception as exc:
-        logger.warning("Не удалось сгенерировать карточку новости: %s", exc)
+        logger.warning("Не удалось сгенерировать вечернюю карточку дайджеста: %s", exc)
         return None

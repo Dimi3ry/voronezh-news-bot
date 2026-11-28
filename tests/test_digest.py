@@ -15,7 +15,6 @@ from voronezh_news_bot.digest import (
     build_evening_digest,
     build_holiday_post,
     build_morning_brief,
-    format_evening_digest,
     get_holiday_for_date,
     is_evening_digest_window,
     is_holiday_post_window,
@@ -103,44 +102,16 @@ class DigestTests(unittest.TestCase):
             telegram_message_id=2,
         )
         digest = build_evening_digest(self.storage, date_label="28 ноября") or ""
-        self.assertIn("Воронеж. Главное за день • 28 ноября", digest)
-        self.assertIn("Ключевые события города к этому часу:", digest)
-        self.assertIn("🏠 <b>1.</b>", digest)
-        self.assertIn("🏙 <b>2.</b>", digest)
+        self.assertIn("Воронеж. Главное за день", digest)
+        self.assertIn("28 ноября", digest)
+        self.assertIn("#ГлавноеЗаДень", digest)
         self.assertIn("#ИтогиДня", digest)
-        self.assertLessEqual(len(digest), 1024)
+        self.assertIn("⚡️ В Воронеже отключили отопление на улице Минской", digest)
+        self.assertIn("🚗 В Воронеже обновили светофоры на Плехановской", digest)
         self.assertLess(
             digest.index("отключили отопление"),
             digest.index("обновили светофоры"),
         )
-
-        # Проверка жёсткого лимита caption (<= 1024) при очень длинных заголовках
-        long_digest = format_evening_digest(
-            [f"Очень длинная новость №{i} в Воронеже " + ("подробности " * 25) for i in range(1, 6)],
-            date_label="28 ноября",
-        ) or ""
-        self.assertLessEqual(len(long_digest), 1024)
-        self.assertIn("#ИтогиДня", long_digest)
-
-        # Отправка вечернего дайджеста через бота прикрепляет фирменную карточку
-        tg = _FakeTelegram()
-        bot = VoronezhNewsBot(
-            Settings(
-                telegram_bot_token="123:TEST",
-                telegram_channel_id="@vrn_test",
-                enable_morning_brief=False,
-                enable_evening_digest=True,
-                db_path=self.db_path,
-            ),
-            [FeedSource(id="riavrn", name="РИА", url="https://riavrn.ru/rss/")],
-            self.storage,
-            _EmptyFetcher(),
-            tg,
-        )
-        evening_utc = datetime(2026, 11, 28, 18, 15, tzinfo=timezone.utc)  # 21:15 МСК
-        bot.maybe_send_scheduled_rubrics(now_utc=evening_utc)
-        self.assertEqual(len(tg.photos), 1)
-        self.assertEqual(tg.photos[0][2], "evening_digest.jpg")
 
     def test_windows_and_once_per_day_guard(self) -> None:
         self.assertTrue(is_morning_brief_window(time(7, 30)))
@@ -245,7 +216,6 @@ class DigestTests(unittest.TestCase):
             render_evening_digest_card,
             render_holiday_card,
             render_morning_weather_card,
-            render_news_card,
         )
 
         weather = WeatherSummary(
@@ -271,36 +241,11 @@ class DigestTests(unittest.TestCase):
         with Image.open(io.BytesIO(h_bytes)) as im2:
             self.assertEqual(im2.size, (1200, 675))
 
-        d_bytes = render_evening_digest_card(
-            [
-                "В Воронеже отключили отопление на улице Минской из-за аварии на теплосети",
-                "На Плехановской обновили светофоры и схему движения транспорта",
-                "Воронежский «Факел» одержал победу в домашнем матче Кубка России",
-            ],
-            "28 ноября",
-        )
-        self.assertIsNotNone(d_bytes)
-        assert d_bytes is not None
-        with Image.open(io.BytesIO(d_bytes)) as im3:
+        e_bytes = render_evening_digest_card(5, "28 ноября")
+        self.assertIsNotNone(e_bytes)
+        assert e_bytes is not None
+        with Image.open(io.BytesIO(e_bytes)) as im3:
             self.assertEqual(im3.size, (1200, 675))
-
-        news_bytes = render_news_card(
-            NewsItem(
-                source_id="rvk_voronezh",
-                source_name="РВК-Воронеж",
-                title="В Коминтерновском районе Воронежа отключили холодную воду на нескольких улицах",
-                url="https://example.org/n1",
-                canonical_url="https://example.org/n1",
-                guid="n1",
-                summary="Аварийные бригады уже приступили к ремонту на трубопроводе.",
-                is_urgent=True,
-            ),
-            "28 ноября",
-        )
-        self.assertIsNotNone(news_bytes)
-        assert news_bytes is not None
-        with Image.open(io.BytesIO(news_bytes)) as im4:
-            self.assertEqual(im4.size, (1200, 675))
 
 
 if __name__ == "__main__":

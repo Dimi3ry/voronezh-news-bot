@@ -365,6 +365,27 @@ class VKClientTests(unittest.TestCase):
                 self.assertIn("VK_REFRESH_TOKEN=vk2.r.tok", text2)
                 self.assertIn("VK_DEVICE_ID=dev99", text2)
 
+    def test_check_photo_upload_permission_detects_missing_photos_scope(self) -> None:
+        sess_ok = _FakeVKSession(
+            get_responses=[],
+            post_responses=[
+                _FakeResp(json_data={"response": {"upload_url": "https://pu.vk.com/c1/upload"}}),
+            ],
+        )
+        client_ok = VKClient("tok", "12345", session=sess_ok)
+        self.assertTrue(client_ok.check_photo_upload_permission())
+
+        sess_denied = _FakeVKSession(
+            get_responses=[],
+            post_responses=[
+                _FakeResp(json_data={"error": {"error_code": 15, "error_msg": "Access denied: no photos scope"}}),
+            ],
+        )
+        client_denied = VKClient("tok", "12345", session=sess_denied)
+        with self.assertRaises(VKError) as ctx:
+            client_denied.check_photo_upload_permission()
+        self.assertEqual(ctx.exception.code, 15)
+
 
 if __name__ == "__main__":
     unittest.main()

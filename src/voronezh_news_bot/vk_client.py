@@ -492,6 +492,12 @@ class VKClient:
             items = []
         return dict(items[0]) if items else {"id": gid}
 
+    def check_photo_upload_permission(self) -> bool:
+        """Проверяет право токена запрашивать сервер загрузки фото для стены сообщества."""
+        gid = self.resolve_group_id()
+        server_info = self._call("photos.getWallUploadServer", {"group_id": gid})
+        return isinstance(server_info, dict) and bool(server_info.get("upload_url"))
+
     def upload_wall_photo(self, photo_bytes: bytes, filename: str, group_id: int) -> str:
         """Загружает фото на стену сообщества и возвращает вложение вида photo<owner>_<id>."""
         server_info = self._call("photos.getWallUploadServer", {"group_id": group_id})
@@ -554,7 +560,9 @@ class VKClient:
         attachment: str | None = None
         if send_images and item.image_url:
             prepared = download_and_prepare_image(self._session, item.image_url, timeout=self.timeout)
-            if prepared is not None:
+            if prepared is None:
+                logger.warning("Не удалось скачать/подготовить фото для ВК (%s), публикую текстом.", item.image_url)
+            else:
                 photo_bytes, filename = prepared
                 try:
                     attachment = self.upload_wall_photo(photo_bytes, filename, gid)

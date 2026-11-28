@@ -227,6 +227,17 @@ def _cmd_check_vk(settings: Settings, storage: NewsStorage) -> int:
         return 1
 
     print(f"Сообщество ВК: {info.get('name', settings.vk_group_id)} (id={info.get('id')})")
+    try:
+        has_photo_upload = client.check_photo_upload_permission()
+    except VKError as exc:
+        print(
+            f"ПРЕДУПРЕЖДЕНИЕ: загрузка фото на стену ВК недоступна ({exc}). "
+            "Проверьте, что при получении токена выдано право photos.",
+            file=sys.stderr,
+        )
+        return 1
+    if has_photo_upload:
+        print("Загрузка фото на стену ВК: доступна")
     return 0
 
 

@@ -80,7 +80,7 @@ DEFAULT_SOURCES: tuple[FeedSource, ...] = (
         id="rvk_voronezh",
         name="РВК-Воронеж",
         url="https://voronezh.rosvodokanal.ru/pressroom/news/",
-        enabled=True,
+        enabled=False,
         default_tag="ЖКХ",
         priority=9,
         kind="html_rvk",
@@ -94,6 +94,46 @@ DEFAULT_SOURCES: tuple[FeedSource, ...] = (
         default_tag="ЖКХ",
         priority=10,
         kind="html_rirenergy",
+        assume_voronezh=True,
+    ),
+    FeedSource(
+        id="vk_rvk",
+        name="ВК РВК-Воронеж",
+        url="https://vk.com/rvkvoronezh",
+        enabled=True,
+        default_tag="ЖКХ",
+        priority=11,
+        kind="vk_wall",
+        assume_voronezh=True,
+    ),
+    FeedSource(
+        id="vk_merya",
+        name="ВК Мэрия Воронежа",
+        url="https://vk.com/ru_vrn",
+        enabled=True,
+        default_tag="Воронеж",
+        priority=12,
+        kind="vk_wall",
+        assume_voronezh=True,
+    ),
+    FeedSource(
+        id="vk_rir",
+        name="ВК РИР Энерго Воронеж",
+        url="https://vk.com/voronezh_quadra",
+        enabled=True,
+        default_tag="ЖКХ",
+        priority=13,
+        kind="vk_wall",
+        assume_voronezh=True,
+    ),
+    FeedSource(
+        id="vk_vptrans",
+        name="ВК Воронежпассажиртранс",
+        url="https://vk.com/vptrans36",
+        enabled=True,
+        default_tag="Транспорт",
+        priority=14,
+        kind="vk_wall",
         assume_voronezh=True,
     ),
 )
@@ -200,6 +240,10 @@ class Settings:
     telegram_channel_id: str
     telegram_admin_ids: tuple[int, ...] = ()
     enable_admin_commands: bool = True
+    enable_submissions: bool = True
+    enable_branded_cards: bool = True
+    alert_on_errors: bool = True
+    source_alert_threshold: int = 3
     vk_access_token: str | None = None
     vk_group_id: str | None = None
     vk_api_version: str = "5.199"
@@ -286,6 +330,10 @@ def load_settings(
         telegram_channel_id=channel_id,
         telegram_admin_ids=_parse_admin_ids(os.environ.get("TELEGRAM_ADMIN_IDS")),
         enable_admin_commands=_parse_bool(os.environ.get("ENABLE_ADMIN_COMMANDS"), True),
+        enable_submissions=_parse_bool(os.environ.get("ENABLE_SUBMISSIONS"), True),
+        enable_branded_cards=_parse_bool(os.environ.get("ENABLE_BRANDED_CARDS"), True),
+        alert_on_errors=_parse_bool(os.environ.get("ALERT_ON_ERRORS"), True),
+        source_alert_threshold=max(1, int(os.environ.get("SOURCE_ALERT_THRESHOLD", "3"))),
         vk_access_token=os.environ.get("VK_ACCESS_TOKEN", "").strip() or None,
         vk_group_id=os.environ.get("VK_GROUP_ID", "").strip() or None,
         vk_api_version=os.environ.get("VK_API_VERSION", "5.199").strip() or "5.199",

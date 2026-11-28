@@ -33,7 +33,10 @@ class _FakeFetcher:
 class _FakeTelegram:
     def __init__(self) -> None:
         self.published: list[tuple[str, str]] = []
-        self.messages: list[tuple[int | str, str]] = []
+        self.messages: list[tuple[int | str, str, dict | None]] = []
+        self.photos: list[tuple[int | str, bytes, str, str, dict | None]] = []
+        self.callbacks: list[tuple[str, str | None]] = []
+        self.cleared_markups: list[tuple[int | str, int]] = []
         self._next_id = 100
 
     def publish_news_item(self, channel_id, item, **kwargs) -> int:
@@ -41,10 +44,24 @@ class _FakeTelegram:
         self.published.append((str(channel_id), item.title))
         return self._next_id
 
-    def send_message(self, chat_id, text, **kwargs) -> int:
+    def send_message(self, chat_id, text, *, reply_markup=None, **kwargs) -> int:
         self._next_id += 1
-        self.messages.append((chat_id, text))
+        self.messages.append((chat_id, text, reply_markup))
         return self._next_id
+
+    def send_photo_bytes(self, chat_id, photo_bytes, filename, caption, *, reply_markup=None, **kwargs) -> int:
+        self._next_id += 1
+        self.photos.append((chat_id, photo_bytes, filename, caption, reply_markup))
+        return self._next_id
+
+    def answer_callback_query(self, callback_query_id, *, text=None, **kwargs) -> None:
+        self.callbacks.append((callback_query_id, text))
+
+    def edit_message_reply_markup(self, chat_id, message_id, **kwargs) -> None:
+        self.cleared_markups.append((chat_id, message_id))
+
+    def download_file_bytes(self, file_id: str) -> tuple[bytes, str] | None:
+        return b"FAKE_JPEG", "tip.jpg"
 
 
 class BotWorkflowTests(unittest.TestCase):
@@ -452,6 +469,128 @@ class BotWorkflowTests(unittest.TestCase):
         self.assertEqual(rep_idle.posted, 1)
         self.assertEqual(rep_idle.low_importance_skipped, 1)
         self.assertEqual(tg.published[0][1], "В Воронеже стартует сезон открытых катков")
+
+    def test_admin_alerts_for_vk_auth_error_and_repeated_source_failures(self) -> None:
+        from voronezh_news_bot.vk_client import VKError
+
+        class _FailingSourceFetcher(_FakeFetcher):
+            def fetch_all(self, sources):
+                item = NewsItem(
+                    source_id="riavrn",
+                    source_name="РИА",
+                    title="В Воронеже отключили отопление на улице Минской",
+                    url="https://riavrn.ru/news/a1",
+                    canonical_url="https://riavrn.ru/news/a1",
+                    guid="a1",
+                    published_at=datetime.now(timezone.utc),
+                )
+                return [item], {"riavrn": [item]}, {"moe": "403 Forbidden"}
+
+        class _FailingVK:
+            def publish_news_item(self, item, **kwargs) -> int:
+                raise VKError("User authorization failed", code=5)
+
+        alert_settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@voronezh_news",
+            telegram_admin_ids=(42,),
+            voronezh_scope="city",
+            min_importance_score=0,
+            source_alert_threshold=2,
+            alert_on_errors=True,
+            post_delay_seconds=0.0,
+            quiet_hours_start=None,
+            quiet_hours_end=None,
+            db_path=self.db_path,
+        )
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            alert_settings,
+            self.sources,
+            self.storage,
+            _FailingSourceFetcher({}),
+            tg,
+            _FailingVK(),
+        )
+
+        # Цикл 1: ошибка VK (5) -> сразу алерт админу; источник упал 1 раз (< 2) -> пока без алерта источника
+        bot.run_once()
+        self.assertEqual(len(tg.messages), 1)
+        self.assertIn("Проблема с публикацией в ВК", tg.messages[0][1])
+
+        # Цикл 2: источник упал 2-й раз подряд (>= 2) -> алерт источника; алерт ВК подавлен кулдауном
+        bot.run_once()
+        self.assertEqual(len(tg.messages), 2)
+        self.assertIn("не отвечает 2 раз подряд", tg.messages[1][1])
+
+    def test_subscriber_submission_approve_and_reject_flow(self) -> None:
+        class _FakeVK:
+            def __init__(self) -> None:
+                self.posts: list[tuple[str, bytes | None]] = []
+
+            def post_photo_and_text(self, message: str, photo_bytes: bytes, filename: str = "card.jpg") -> int:
+                self.posts.append((message, photo_bytes))
+                return 88
+
+            def post_text(self, message: str, **kwargs) -> int:
+                self.posts.append((message, None))
+                return 89
+
+        tg = _FakeTelegram()
+        vk = _FakeVK()
+        bot = VoronezhNewsBot(
+            self.settings,
+            self.sources,
+            self.storage,
+            _FakeFetcher({"riavrn": [], "moe": []}),
+            tg,
+            vk,
+        )
+
+        # Подписчик 777 присылает новость с фото
+        res = bot.handle_update({
+            "message": {
+                "chat": {"id": 777, "type": "private"},
+                "from": {"id": 777, "first_name": "Алексей", "username": "alex_vrn"},
+                "caption": "На улице Шишкова прорвало трубу, заливает дорогу",
+                "photo": [{"file_id": "small_id"}, {"file_id": "big_id"}],
+            }
+        })
+        self.assertEqual(res, "sub:1")
+        # Админу ушло фото с inline-кнопками, подписчику — подтверждение
+        self.assertEqual(len(tg.photos), 1)
+        self.assertEqual(tg.photos[0][0], 42)
+        self.assertIn("sub_pub:1", str(tg.photos[0][4]))
+        self.assertEqual(tg.messages[0][0], 777)
+
+        # Админ 42 нажимает Опубликовать
+        pub_res = bot.handle_update({
+            "callback_query": {
+                "id": "cb_1",
+                "from": {"id": 42},
+                "data": "sub_pub:1",
+                "message": {"chat": {"id": 42}, "message_id": 101},
+            }
+        })
+        self.assertEqual(pub_res, "approved:1")
+        self.assertEqual(len(tg.photos), 2)
+        self.assertEqual(tg.photos[1][0], "@voronezh_news")
+        self.assertIn("Шишкова", tg.photos[1][3])
+        self.assertEqual(len(vk.posts), 1)
+        self.assertIn("Шишкова", vk.posts[0][0])
+        self.assertEqual(tg.cleared_markups, [(42, 101)])
+
+        # Повторное нажатие игнорируется без дубля
+        again = bot.handle_update({
+            "callback_query": {
+                "id": "cb_2",
+                "from": {"id": 42},
+                "data": "sub_pub:1",
+                "message": {"chat": {"id": 42}, "message_id": 101},
+            }
+        })
+        self.assertIsNone(again)
+        self.assertEqual(len(tg.photos), 2)
 
 
 if __name__ == "__main__":

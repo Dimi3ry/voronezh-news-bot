@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from .card_renderer import render_holiday_card, render_morning_weather_card
 from .config import Settings
 from .digest import (
     build_evening_digest,
@@ -38,6 +39,15 @@ from .text_utils import (
 from .vk_client import VKClient, VKError
 
 logger = logging.getLogger(__name__)
+
+_RU_MONTHS_GEN: tuple[str, ...] = (
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+)
+
+
+def _format_ru_date(local_dt: datetime) -> str:
+    return f"{local_dt.day} {_RU_MONTHS_GEN[local_dt.month - 1]}"
 
 
 class VoronezhNewsBot:
@@ -105,11 +115,21 @@ class VoronezhNewsBot:
         report.total_items = len(all_items)
 
         if not dry_run:
+            source_name_map = {src.id: src.name for src in self.sources}
             for source_id, items in by_source.items():
                 self.storage.record_source_success(source_id, len(items))
+                self._clear_alert(f"src_{source_id}")
             for source_id, err in fetch_errors.items():
-                self.storage.record_source_error(source_id, err)
+                failures = self.storage.record_source_error(source_id, err)
                 report.errors.append(f"{source_id}: {err}")
+                if failures >= self.settings.source_alert_threshold:
+                    src_title = source_name_map.get(source_id, source_id)
+                    self._notify_admins(
+                        f"src_{source_id}",
+                        f"⚠️ <b>Источник «{html.escape(src_title)}» не отвечает {failures} раз подряд</b>\n\n"
+                        f"Ошибка: <code>{html.escape(err[:240])}</code>",
+                        cooldown_hours=12,
+                    )
         else:
             for source_id, err in fetch_errors.items():
                 report.errors.append(f"{source_id}: {err}")
@@ -324,11 +344,20 @@ class VoronezhNewsBot:
                             tz_name=self.settings.timezone,
                         )
                         report.vk_posted += 1
+                        self._clear_alert("vk_auth_err")
                         logger.info("Опубликовано в ВК [%s]: %s (post_id=%s)", item.source_name, item.title, vk_post_id)
                     except VKError as exc:
                         vk_err = f"Ошибка отправки в ВК '{item.title}': {exc}"
                         report.errors.append(vk_err)
                         logger.error(vk_err)
+                        if exc.code in {5, 15, 27}:
+                            self._notify_admins(
+                                "vk_auth_err",
+                                f"⚠️ <b>Проблема с публикацией в ВК (код {exc.code})</b>\n\n"
+                                f"<code>{html.escape(str(exc)[:260])}</code>\n\n"
+                                "Проверьте <code>VK_ACCESS_TOKEN</code> или права токена.",
+                                cooldown_hours=6,
+                            )
             except TelegramError as exc:
                 err_msg = f"Ошибка отправки '{item.title}': {exc}"
                 report.errors.append(err_msg)
@@ -350,14 +379,94 @@ class VoronezhNewsBot:
 
         return report
 
-    def _post_rubric_to_vk(self, html_text: str, label: str) -> None:
+    def _clear_alert(self, alert_key: str) -> None:
+        state_key = f"alert_sent_{alert_key}"
+        if self.storage.get_state(state_key):
+            self.storage.set_state(state_key, "")
+
+    def _notify_admins(self, alert_key: str, html_text: str, *, cooldown_hours: int = 6) -> None:
+        if not self.settings.alert_on_errors or self.telegram is None or not self.settings.telegram_admin_ids:
+            return
+        state_key = f"alert_sent_{alert_key}"
+        prev_iso = self.storage.get_state(state_key)
+        now_utc = datetime.now(timezone.utc)
+        if prev_iso:
+            try:
+                prev_dt = datetime.fromisoformat(prev_iso)
+                if prev_dt.tzinfo is None:
+                    prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                if (now_utc - prev_dt) < timedelta(hours=cooldown_hours):
+                    return
+            except ValueError:
+                pass
+
+        delivered = False
+        for admin_id in self.settings.telegram_admin_ids:
+            try:
+                self.telegram.send_message(admin_id, html_text, disable_web_page_preview=True)
+                delivered = True
+            except TelegramError as exc:
+                logger.warning("Не удалось отправить алерт админу %s: %s", admin_id, exc)
+        if delivered:
+            self.storage.set_state(state_key, now_utc.isoformat())
+
+    def _post_rubric_to_vk(
+        self,
+        html_text: str,
+        label: str,
+        *,
+        photo_bytes: bytes | None = None,
+        filename: str = "card.jpg",
+    ) -> None:
         if self.vk is None:
             return
+        plain = telegram_html_to_vk_text(html_text)
         try:
-            vk_id = self.vk.post_text(telegram_html_to_vk_text(html_text))
+            if photo_bytes is not None and hasattr(self.vk, "post_photo_and_text"):
+                vk_id = self.vk.post_photo_and_text(plain, photo_bytes, filename)
+            else:
+                vk_id = self.vk.post_text(plain)
+            self._clear_alert("vk_auth_err")
             logger.info("%s опубликована в ВК (post_id=%s)", label, vk_id)
         except VKError as exc:
             logger.warning("Ошибка отправки в ВК (%s): %s", label, exc)
+            if exc.code in {5, 15, 27}:
+                self._notify_admins(
+                    "vk_auth_err",
+                    f"⚠️ <b>Проблема с публикацией в ВК ({html.escape(label)}, код {exc.code})</b>\n\n"
+                    f"<code>{html.escape(str(exc)[:260])}</code>",
+                    cooldown_hours=6,
+                )
+
+    def _send_telegram_rubric(
+        self,
+        text: str,
+        *,
+        photo_bytes: bytes | None = None,
+        filename: str = "card.jpg",
+    ) -> None:
+        if self.telegram is None:
+            raise RuntimeError("TelegramClient не настроен для отправки рубрики")
+        if photo_bytes is not None and hasattr(self.telegram, "send_photo_bytes"):
+            try:
+                self.telegram.send_photo_bytes(
+                    self.settings.telegram_channel_id,
+                    photo_bytes,
+                    filename,
+                    text[:1024],
+                    disable_notification=self.settings.disable_notification,
+                )
+                return
+            except TelegramError as exc:
+                if exc.code != 400:
+                    raise
+                logger.warning("Telegram отклонил карточку %s (%s), отправляю текстом.", filename, exc)
+        self.telegram.send_message(
+            self.settings.telegram_channel_id,
+            text,
+            disable_web_page_preview=True,
+            disable_notification=self.settings.disable_notification,
+        )
 
     def send_morning_brief(
         self,
@@ -375,18 +484,18 @@ class VoronezhNewsBot:
             return None
         if dry_run:
             return text
-        if self.telegram is None:
-            raise RuntimeError("TelegramClient не настроен для отправки утренней сводки")
-        self.telegram.send_message(
-            self.settings.telegram_channel_id,
-            text,
-            disable_web_page_preview=True,
-            disable_notification=self.settings.disable_notification,
+        utc_now = now_utc or datetime.now(timezone.utc)
+        local_dt = utc_now.astimezone(ZoneInfo(self.settings.timezone))
+        card_bytes = (
+            render_morning_weather_card(weather, _format_ru_date(local_dt))
+            if self.settings.enable_branded_cards and weather is not None
+            else None
         )
-        today_str, _ = local_today_str(self.settings.timezone, now_utc)
+        self._send_telegram_rubric(text, photo_bytes=card_bytes, filename="morning_weather.jpg")
+        today_str, _ = local_today_str(self.settings.timezone, utc_now)
         self.storage.set_state("last_morning_brief_date", today_str)
         logger.info("Опубликована утренняя сводка Воронежа (%s)", today_str)
-        self._post_rubric_to_vk(text, "Утренняя сводка")
+        self._post_rubric_to_vk(text, "Утренняя сводка", photo_bytes=card_bytes, filename="morning_weather.jpg")
         return text
 
     def send_evening_digest(
@@ -423,25 +532,28 @@ class VoronezhNewsBot:
     ) -> str | None:
         """Публикует поздравление, если на текущую локальную дату выпадает праздник."""
         utc_now = now_utc or datetime.now(timezone.utc)
-        local_date = utc_now.astimezone(ZoneInfo(self.settings.timezone)).date()
-        holiday = get_holiday_for_date(local_date)
+        local_dt = utc_now.astimezone(ZoneInfo(self.settings.timezone))
+        holiday = get_holiday_for_date(local_dt.date())
         if holiday is None:
             return None
         text = build_holiday_post(holiday)
         if dry_run:
             return text
-        if self.telegram is None:
-            raise RuntimeError("TelegramClient не настроен для отправки праздничного поста")
-        self.telegram.send_message(
-            self.settings.telegram_channel_id,
-            text,
-            disable_web_page_preview=True,
-            disable_notification=self.settings.disable_notification,
+        card_bytes = (
+            render_holiday_card(holiday, _format_ru_date(local_dt))
+            if self.settings.enable_branded_cards
+            else None
         )
+        self._send_telegram_rubric(text, photo_bytes=card_bytes, filename="holiday_card.jpg")
         today_str, _ = local_today_str(self.settings.timezone, utc_now)
         self.storage.set_state("last_holiday_post_date", today_str)
         logger.info("Опубликовано поздравление с праздником '%s' (%s)", holiday.name, today_str)
-        self._post_rubric_to_vk(text, f"Праздник: {holiday.name}")
+        self._post_rubric_to_vk(
+            text,
+            f"Праздник: {holiday.name}",
+            photo_bytes=card_bytes,
+            filename="holiday_card.jpg",
+        )
         return text
 
     def maybe_send_scheduled_rubrics(self, *, now_utc: datetime | None = None) -> None:
@@ -496,7 +608,15 @@ class VoronezhNewsBot:
         }
 
     def handle_admin_update(self, update: dict) -> str | None:
-        """Обрабатывает команду администратора из личного чата с ботом."""
+        """Совместимая обёртка для обработки входящих обновлений Telegram."""
+        return self.handle_update(update)
+
+    def handle_update(self, update: dict) -> str | None:
+        """Обрабатывает команды админа, предложку от подписчиков и кнопки одобрения."""
+        callback = update.get("callback_query")
+        if isinstance(callback, dict):
+            return self._handle_callback_query(callback)
+
         message = update.get("message")
         if not isinstance(message, dict):
             return None
@@ -508,6 +628,11 @@ class VoronezhNewsBot:
         from_user = message.get("from") or {}
         user_id = from_user.get("id")
         if user_id not in self.settings.telegram_admin_ids:
+            if self.settings.enable_submissions and isinstance(user_id, int):
+                return self._handle_subscriber_submission(message, from_user, chat["id"])
+            return None
+
+        if not self.settings.enable_admin_commands:
             return None
 
         text = str(message.get("text") or "").strip()
@@ -526,6 +651,206 @@ class VoronezhNewsBot:
             except TelegramError as exc:
                 logger.warning("Не удалось ответить администратору %s: %s", user_id, exc)
         return reply
+
+    def _handle_subscriber_submission(self, message: dict, from_user: dict, chat_id: int) -> str | None:
+        raw_text = str(message.get("text") or message.get("caption") or "").strip()
+        photos = message.get("photo")
+        photo_file_id: str | None = None
+        if isinstance(photos, list) and photos:
+            last_photo = photos[-1]
+            if isinstance(last_photo, dict) and last_photo.get("file_id"):
+                photo_file_id = str(last_photo["file_id"])
+
+        if raw_text.startswith(("/start", "/help")):
+            if self.telegram is not None:
+                self.telegram.send_message(
+                    chat_id,
+                    "👋 <b>Бот новостей «Воронеж. Главное»</b>\n\n"
+                    "Пришлите сюда новость, сообщение о ЧП, перекрытии или отключении "
+                    "(можно с фотографией) — редакция рассмотрит и опубликует материал.",
+                    disable_web_page_preview=True,
+                )
+            return "submission_help"
+
+        if not raw_text and not photo_file_id:
+            return None
+
+        if not photo_file_id and len(raw_text) < 10:
+            if self.telegram is not None:
+                self.telegram.send_message(
+                    chat_id,
+                    "Опишите событие чуть подробнее (от 10 символов) или прикрепите фото.",
+                )
+            return None
+
+        user_id = int(from_user["id"])
+        if not self.storage.can_submit_from_user(user_id, min_interval_seconds=60):
+            if self.telegram is not None:
+                self.telegram.send_message(chat_id, "⏳ Подождите минуту перед отправкой следующего сообщения.")
+            return None
+
+        first_name = str(from_user.get("first_name") or "Подписчик").strip()
+        username = str(from_user.get("username") or "").strip()
+        sender_name = f"{first_name} (@{username})" if username else first_name
+
+        sub_id = self.storage.create_submission(user_id, sender_name, raw_text, photo_file_id)
+        if self.telegram is None:
+            return f"sub:{sub_id}"
+
+        preview_body = html.escape(raw_text[:700], quote=False) if raw_text else "<i>(только фото)</i>"
+        admin_text = (
+            f"📩 <b>Предложка #{sub_id}</b> от {html.escape(sender_name, quote=False)}\n\n"
+            f"{preview_body}"
+        )
+        keyboard = {
+            "inline_keyboard": [[
+                {"text": "✅ Опубликовать", "callback_data": f"sub_pub:{sub_id}"},
+                {"text": "❌ Отклонить", "callback_data": f"sub_rej:{sub_id}"},
+            ]]
+        }
+        photo_payload = (
+            self.telegram.download_file_bytes(photo_file_id)
+            if photo_file_id and hasattr(self.telegram, "download_file_bytes")
+            else None
+        )
+
+        for admin_id in self.settings.telegram_admin_ids:
+            try:
+                if photo_payload is not None and hasattr(self.telegram, "send_photo_bytes"):
+                    self.telegram.send_photo_bytes(
+                        admin_id,
+                        photo_payload[0],
+                        photo_payload[1],
+                        admin_text[:1024],
+                        reply_markup=keyboard,
+                    )
+                else:
+                    self.telegram.send_message(
+                        admin_id,
+                        admin_text,
+                        disable_web_page_preview=True,
+                        reply_markup=keyboard,
+                    )
+            except TelegramError as exc:
+                logger.warning("Не удалось переслать предложку #%s админу %s: %s", sub_id, admin_id, exc)
+
+        self.telegram.send_message(
+            chat_id,
+            "✅ Спасибо! Ваше сообщение отправлено в редакцию канала «Воронеж. Главное».",
+        )
+        return f"sub:{sub_id}"
+
+    def _handle_callback_query(self, callback: dict) -> str | None:
+        cb_id = str(callback.get("id") or "")
+        from_user = callback.get("from") or {}
+        user_id = from_user.get("id")
+        data = str(callback.get("data") or "")
+        msg = callback.get("message") or {}
+        chat_id = (msg.get("chat") or {}).get("id")
+        message_id = msg.get("message_id")
+
+        if user_id not in self.settings.telegram_admin_ids:
+            if self.telegram and cb_id and hasattr(self.telegram, "answer_callback_query"):
+                self.telegram.answer_callback_query(cb_id, text="Недостаточно прав", show_alert=True)
+            return None
+
+        if not data.startswith(("sub_pub:", "sub_rej:")):
+            return None
+
+        try:
+            action, raw_id = data.split(":", 1)
+            sub_id = int(raw_id)
+        except ValueError:
+            return None
+
+        sub = self.storage.get_submission(sub_id)
+        if sub is None:
+            if self.telegram and cb_id and hasattr(self.telegram, "answer_callback_query"):
+                self.telegram.answer_callback_query(cb_id, text="Заявка не найдена")
+            return None
+
+        if action == "sub_rej":
+            changed = self.storage.resolve_submission(sub_id, "rejected")
+            if self.telegram:
+                if chat_id and message_id and hasattr(self.telegram, "edit_message_reply_markup"):
+                    try:
+                        self.telegram.edit_message_reply_markup(chat_id, int(message_id), reply_markup=None)
+                    except TelegramError:
+                        pass
+                if cb_id and hasattr(self.telegram, "answer_callback_query"):
+                    self.telegram.answer_callback_query(cb_id, text="Отклонено" if changed else "Уже обработано")
+            return f"rejected:{sub_id}"
+
+        if not self.storage.resolve_submission(sub_id, "approved"):
+            if self.telegram:
+                if chat_id and message_id and hasattr(self.telegram, "edit_message_reply_markup"):
+                    try:
+                        self.telegram.edit_message_reply_markup(chat_id, int(message_id), reply_markup=None)
+                    except TelegramError:
+                        pass
+                if cb_id and hasattr(self.telegram, "answer_callback_query"):
+                    self.telegram.answer_callback_query(cb_id, text="Уже обработано")
+            return None
+
+        body_text = str(sub.get("text") or "").strip()
+        lines = [line.strip() for line in body_text.splitlines() if line.strip()]
+        if lines:
+            title_escaped = html.escape(lines[0], quote=False)
+            rest_escaped = html.escape("\n".join(lines[1:]), quote=False)
+            post_html = f"📰 <b>{title_escaped}</b>"
+            if rest_escaped:
+                post_html += f"\n\n{rest_escaped}"
+        else:
+            post_html = "📸 <b>Новость от подписчика</b>"
+        post_html += "\n\n🏷 #Воронеж #ОтПодписчика"
+
+        photo_bytes: bytes | None = None
+        filename = "submission.jpg"
+        if sub.get("photo_file_id") and self.telegram and hasattr(self.telegram, "download_file_bytes"):
+            downloaded = self.telegram.download_file_bytes(str(sub["photo_file_id"]))
+            if downloaded is not None:
+                photo_bytes, filename = downloaded
+
+        if self.telegram is not None:
+            self._send_telegram_rubric(post_html, photo_bytes=photo_bytes, filename=filename)
+            if chat_id and message_id and hasattr(self.telegram, "edit_message_reply_markup"):
+                try:
+                    self.telegram.edit_message_reply_markup(chat_id, int(message_id), reply_markup=None)
+                except TelegramError:
+                    pass
+            if cb_id and hasattr(self.telegram, "answer_callback_query"):
+                self.telegram.answer_callback_query(cb_id, text="Опубликовано в канал!")
+            try:
+                self.telegram.send_message(
+                    int(sub["sender_user_id"]),
+                    "📢 Ваша новость опубликована в канале «Воронеж. Главное»! Спасибо за сигнал.",
+                )
+            except TelegramError:
+                pass
+
+        self._post_rubric_to_vk(post_html, f"Предложка #{sub_id}", photo_bytes=photo_bytes, filename=filename)
+        return f"approved:{sub_id}"
+
+    def process_pending_updates(self, *, max_batches: int = 5) -> int:
+        """Короткий опрос входящих сообщений/кнопок Telegram (удобно для режима --once)."""
+        if self.telegram is None or (not self.settings.enable_admin_commands and not self.settings.enable_submissions):
+            return 0
+        raw_offset = self.storage.get_state("telegram_update_offset")
+        update_offset = int(raw_offset) if raw_offset and raw_offset.isdigit() else None
+        processed = 0
+        for _ in range(max_batches):
+            updates = self.telegram.get_updates(offset=update_offset, timeout=0)
+            if not updates:
+                break
+            for upd in updates:
+                upd_id = upd.get("update_id")
+                if isinstance(upd_id, int):
+                    update_offset = upd_id + 1
+                self.handle_update(upd)
+                processed += 1
+            if update_offset is not None:
+                self.storage.set_state("telegram_update_offset", str(update_offset))
+        return processed
 
     def _dispatch_admin_command(self, cmd: str) -> str:
         if cmd in {"/start", "/help"}:
@@ -601,14 +926,17 @@ class VoronezhNewsBot:
         return "Неизвестная команда. Используйте /help для списка команд."
 
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
-        """Запускает бесконечный цикл опроса RSS и обработки админ-команд."""
+        """Запускает бесконечный цикл опроса RSS и обработки админ-команд и предложки."""
         stopper = stop_event or threading.Event()
-        admin_enabled = (
-            self.settings.enable_admin_commands
-            and bool(self.settings.telegram_admin_ids)
-            and self.telegram is not None
+        updates_enabled = (
+            self.telegram is not None
+            and (
+                (self.settings.enable_admin_commands and bool(self.settings.telegram_admin_ids))
+                or (self.settings.enable_submissions and bool(self.settings.telegram_admin_ids))
+            )
         )
-        update_offset: int | None = None
+        raw_offset = self.storage.get_state("telegram_update_offset")
+        update_offset: int | None = int(raw_offset) if raw_offset and raw_offset.isdigit() else None
 
         logger.info(
             "Старт бота новостей Воронежа -> канал=%s, scope=%s, интервал=%s сек.",
@@ -638,7 +966,7 @@ class VoronezhNewsBot:
                 if remaining <= 0:
                     break
 
-                if admin_enabled and self.telegram is not None:
+                if updates_enabled and self.telegram is not None:
                     poll_timeout = max(1, min(20, int(remaining)))
                     try:
                         updates = self.telegram.get_updates(
@@ -649,7 +977,9 @@ class VoronezhNewsBot:
                             upd_id = upd.get("update_id")
                             if isinstance(upd_id, int):
                                 update_offset = upd_id + 1
-                            self.handle_admin_update(upd)
+                            self.handle_update(upd)
+                        if updates and update_offset is not None:
+                            self.storage.set_state("telegram_update_offset", str(update_offset))
                     except TelegramError as exc:
                         logger.warning("Ошибка getUpdates: %s", exc)
                         stopper.wait(min(5.0, max(0.5, remaining)))

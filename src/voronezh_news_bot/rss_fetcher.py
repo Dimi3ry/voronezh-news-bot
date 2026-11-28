@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -20,6 +21,7 @@ from .text_utils import (
     normalize_url,
     strip_html,
 )
+from .vk_client import fetch_vk_wall_source
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +218,8 @@ class RSSFetcher:
         retries: int = 2,
         proxy_url: str | None = None,
         session: requests.Session | None = None,
+        vk_token_getter: Callable[[], str] | None = None,
+        vk_api_version: str = "5.199",
     ) -> None:
         self.timeout = timeout
         self.retries = retries
@@ -224,9 +228,23 @@ class RSSFetcher:
         if proxy_url and session is None:
             self._session.proxies.update({"http": proxy_url, "https": proxy_url})
         self._cache_headers: dict[str, dict[str, str]] = {}
+        self._vk_token_getter = vk_token_getter
+        self._vk_api_version = vk_api_version
 
     def fetch_source(self, source: FeedSource) -> list[NewsItem]:
         """Загружает и парсит один источник новостей с повторами при таймаутах."""
+        if source.kind == "vk_wall":
+            if self._vk_token_getter is None:
+                logger.debug("Пропускаю VK-источник %s: не настроен VK токен", source.id)
+                return []
+            token = self._vk_token_getter()
+            return fetch_vk_wall_source(
+                self._session,
+                token,
+                source,
+                api_version=self._vk_api_version,
+                timeout=self.timeout,
+            )
         req_headers: dict[str, str] = {}
         cached = self._cache_headers.get(source.url)
         if cached:

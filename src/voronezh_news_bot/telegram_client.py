@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import Any
@@ -124,7 +125,7 @@ class TelegramClient:
     def get_updates(self, *, offset: int | None = None, timeout: int = 20) -> list[dict[str, Any]]:
         data: dict[str, Any] = {
             "timeout": timeout,
-            "allowed_updates": '["message"]',
+            "allowed_updates": '["message", "callback_query"]',
         }
         if offset is not None:
             data["offset"] = offset
@@ -138,17 +139,18 @@ class TelegramClient:
         *,
         disable_web_page_preview: bool = False,
         disable_notification: bool = False,
+        reply_markup: dict[str, Any] | None = None,
     ) -> int:
-        result = self._request(
-            "sendMessage",
-            data={
-                "chat_id": str(chat_id),
-                "text": text,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": "true" if disable_web_page_preview else "false",
-                "disable_notification": "true" if disable_notification else "false",
-            },
-        )
+        data: dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": "true" if disable_web_page_preview else "false",
+            "disable_notification": "true" if disable_notification else "false",
+        }
+        if reply_markup is not None:
+            data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+        result = self._request("sendMessage", data=data)
         return int(result["message_id"])
 
     def send_photo_bytes(
@@ -159,19 +161,68 @@ class TelegramClient:
         caption: str,
         *,
         disable_notification: bool = False,
+        reply_markup: dict[str, Any] | None = None,
     ) -> int:
         content_type = "image/png" if filename.lower().endswith(".png") else "image/jpeg"
+        data: dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "caption": caption,
+            "parse_mode": "HTML",
+            "disable_notification": "true" if disable_notification else "false",
+        }
+        if reply_markup is not None:
+            data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
         result = self._request(
             "sendPhoto",
-            data={
-                "chat_id": str(chat_id),
-                "caption": caption,
-                "parse_mode": "HTML",
-                "disable_notification": "true" if disable_notification else "false",
-            },
+            data=data,
             files={"photo": (filename, photo_bytes, content_type)},
         )
         return int(result["message_id"])
+
+    def answer_callback_query(
+        self,
+        callback_query_id: str,
+        *,
+        text: str | None = None,
+        show_alert: bool = False,
+    ) -> None:
+        data: dict[str, Any] = {
+            "callback_query_id": callback_query_id,
+            "show_alert": "true" if show_alert else "false",
+        }
+        if text:
+            data["text"] = text[:200]
+        self._request("answerCallbackQuery", data=data)
+
+    def edit_message_reply_markup(
+        self,
+        chat_id: str | int,
+        message_id: int,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        data: dict[str, Any] = {
+            "chat_id": str(chat_id),
+            "message_id": message_id,
+            "reply_markup": json.dumps(reply_markup or {"inline_keyboard": []}, ensure_ascii=False),
+        }
+        self._request("editMessageReplyMarkup", data=data)
+
+    def download_file_bytes(self, file_id: str) -> tuple[bytes, str] | None:
+        """Скачивает файл из Telegram по file_id для перепубликации в канал и ВК."""
+        info = self._request("getFile", data={"file_id": file_id})
+        file_path = str(info.get("file_path") or "").strip() if isinstance(info, dict) else ""
+        if not file_path:
+            return None
+        url = f"{self.api_base}/file/bot{self.token}/{file_path.lstrip('/')}"
+        try:
+            resp = self._session.get(url, timeout=self.timeout)
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            logger.warning("Не удалось скачать файл %s из Telegram: %s", file_id, exc)
+            return None
+        filename = file_path.rsplit("/", 1)[-1] or "submission.jpg"
+        return resp.content, filename
 
     def download_and_prepare_image(self, image_url: str) -> tuple[bytes, str] | None:
         """Скачивает картинку и при необходимости конвертирует WEBP/RGBA в JPEG для Telegram."""

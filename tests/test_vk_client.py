@@ -26,6 +26,7 @@ from voronezh_news_bot.vk_client import (
     build_vkid_authorize_url,
     exchange_vkid_code,
     parse_vkid_callback,
+    parse_vk_wall_posts,
 )
 
 
@@ -385,6 +386,46 @@ class VKClientTests(unittest.TestCase):
         with self.assertRaises(VKError) as ctx:
             client_denied.check_photo_upload_permission()
         self.assertEqual(ctx.exception.code, 15)
+
+    def test_parse_vk_wall_posts_skips_ads_and_extracts_photo_and_title(self) -> None:
+        src = FeedSource(
+            id="vk_rvk",
+            name="ВК РВК-Воронеж",
+            url="https://vk.com/rvkvoronezh",
+            kind="vk_wall",
+            default_tag="ЖКХ",
+            assume_voronezh=True,
+        )
+        payload = {
+            "response": {
+                "items": [
+                    {"id": 1, "owner_id": -100, "date": 1764330000, "marked_as_ads": 1, "text": "Реклама"},
+                    {
+                        "id": 2,
+                        "owner_id": -100,
+                        "date": 1764331000,
+                        "text": "В Советском районе ограничат подачу воды.\nРаботы пройдут по ул. Маршака, 12.",
+                        "attachments": [
+                            {
+                                "type": "photo",
+                                "photo": {
+                                    "sizes": [
+                                        {"width": 130, "height": 90, "url": "https://img/small.jpg"},
+                                        {"width": 1080, "height": 720, "url": "https://img/big.jpg"},
+                                    ]
+                                },
+                            }
+                        ],
+                    },
+                ]
+            }
+        }
+        items = parse_vk_wall_posts(payload, src)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "В Советском районе ограничат подачу воды")
+        self.assertIn("ул. Маршака, 12", items[0].summary)
+        self.assertEqual(items[0].image_url, "https://img/big.jpg")
+        self.assertEqual(items[0].url, "https://vk.com/wall-100_2")
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ jobs:
       - name: Install dependencies
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf || (sudo apt-get update && sudo apt-get install -y fonts-dejavu-core)
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -e . --no-deps
@@ -87,6 +88,11 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+          ENABLE_ADMIN_COMMANDS: ${{ vars.ENABLE_ADMIN_COMMANDS || 'true' }}
+          ENABLE_SUBMISSIONS: ${{ vars.ENABLE_SUBMISSIONS || 'true' }}
+          ENABLE_BRANDED_CARDS: ${{ vars.ENABLE_BRANDED_CARDS || 'true' }}
+          ALERT_ON_ERRORS: ${{ vars.ALERT_ON_ERRORS || 'true' }}
+          SOURCE_ALERT_THRESHOLD: ${{ vars.SOURCE_ALERT_THRESHOLD || '3' }}
           VK_ACCESS_TOKEN: ${{ secrets.VK_ACCESS_TOKEN }}
           VK_CLIENT_ID: ${{ secrets.VK_CLIENT_ID || vars.VK_CLIENT_ID || '' }}
           VK_REFRESH_TOKEN: ${{ secrets.VK_REFRESH_TOKEN }}

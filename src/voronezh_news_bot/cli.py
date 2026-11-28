@@ -7,6 +7,7 @@ import logging
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -153,9 +154,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cmd_check_sources(sources_path: Path, timeout: int, retries: int, proxy_url: str | None) -> int:
+def _cmd_check_sources(
+    sources_path: Path,
+    timeout: int,
+    retries: int,
+    proxy_url: str | None,
+    *,
+    vk_token_getter: Callable[[], str] | None = None,
+    vk_api_version: str = "5.199",
+) -> int:
     sources = load_sources(sources_path)
-    fetcher = RSSFetcher(timeout=timeout, retries=retries, proxy_url=proxy_url)
+    fetcher = RSSFetcher(
+        timeout=timeout,
+        retries=retries,
+        proxy_url=proxy_url,
+        vk_token_getter=vk_token_getter,
+        vk_api_version=vk_api_version,
+    )
     _, by_source, errors = fetcher.fetch_all(sources)
 
     print(f"Проверка источников ({len(sources)}):")
@@ -186,26 +201,37 @@ def _cmd_check_telegram(token: str, channel_id: str, timeout: int, proxy_url: st
     return 0
 
 
+def _build_vk_token_manager(settings: Settings, storage: NewsStorage | None = None) -> VKIDTokenManager | None:
+    has_refresh = bool(settings.vk_client_id and settings.vk_refresh_token and settings.vk_device_id)
+    if not has_refresh:
+        return None
+    return VKIDTokenManager(
+        client_id=settings.vk_client_id,
+        refresh_token=settings.vk_refresh_token,
+        device_id=settings.vk_device_id,
+        access_token=settings.vk_access_token,
+        storage=storage,
+        timeout=settings.http_timeout_seconds,
+        proxy_url=settings.proxy_url,
+    )
+
+
+def _build_vk_token_getter(settings: Settings, storage: NewsStorage | None = None) -> Callable[[], str] | None:
+    manager = _build_vk_token_manager(settings, storage)
+    if manager is not None:
+        return manager.get_access_token
+    if settings.vk_access_token:
+        tok = settings.vk_access_token
+        return lambda: tok
+    return None
+
+
 def _build_vk_client(settings: Settings, storage: NewsStorage | None = None) -> VKClient | None:
     if not settings.vk_group_id:
         return None
-    has_refresh = bool(settings.vk_client_id and settings.vk_refresh_token and settings.vk_device_id)
-    if not settings.vk_access_token and not has_refresh:
+    token_manager = _build_vk_token_manager(settings, storage)
+    if not settings.vk_access_token and token_manager is None:
         return None
-
-    token_manager = (
-        VKIDTokenManager(
-            client_id=settings.vk_client_id,
-            refresh_token=settings.vk_refresh_token,
-            device_id=settings.vk_device_id,
-            access_token=settings.vk_access_token,
-            storage=storage,
-            timeout=settings.http_timeout_seconds,
-            proxy_url=settings.proxy_url,
-        )
-        if has_refresh
-        else None
-    )
     return VKClient(
         settings.vk_access_token,
         settings.vk_group_id,
@@ -415,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
             settings.http_timeout_seconds,
             settings.http_retries,
             settings.proxy_url,
+            vk_token_getter=_build_vk_token_getter(settings),
+            vk_api_version=settings.vk_api_version,
         )
 
     if args.check_telegram:
@@ -459,10 +487,13 @@ def main(argv: list[str] | None = None) -> int:
             storage.close()
 
     sources = load_sources(settings.sources_path)
+    vk_token_getter = _build_vk_token_getter(settings, storage)
     fetcher = RSSFetcher(
         timeout=settings.http_timeout_seconds,
         retries=settings.http_retries,
         proxy_url=settings.proxy_url,
+        vk_token_getter=vk_token_getter,
+        vk_api_version=settings.vk_api_version,
     )
     telegram = (
         TelegramClient(
@@ -504,6 +535,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.once:
+            try:
+                bot.process_pending_updates()
+            except TelegramError as exc:
+                logging.getLogger(__name__).warning("Ошибка обработки входящих сообщений Telegram: %s", exc)
             report = bot.run_once()
             if report.quiet_hours:
                 print(

@@ -34,9 +34,15 @@ class _EmptyFetcher:
 class _FakeTelegram:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.photos: list[tuple[str, bytes, str, str]] = []
 
     def send_message(self, chat_id, text, **kwargs) -> int:
         self.sent.append((str(chat_id), text))
+        return len(self.sent)
+
+    def send_photo_bytes(self, chat_id, photo_bytes, filename, caption, **kwargs) -> int:
+        self.photos.append((str(chat_id), photo_bytes, filename, caption))
+        self.sent.append((str(chat_id), caption))
         return len(self.sent)
 
 
@@ -197,6 +203,35 @@ class DigestTests(unittest.TestCase):
         bot.maybe_send_scheduled_rubrics(now_utc=holiday_utc)
         self.assertEqual(len(tg.sent), 1)
         self.assertIn("День матери", tg.sent[0][1])
+        self.assertEqual(len(tg.photos), 1)
+
+    def test_branded_cards_render_valid_1200x675_jpegs(self) -> None:
+        import io
+        from PIL import Image
+        from voronezh_news_bot.card_renderer import render_holiday_card, render_morning_weather_card
+
+        weather = WeatherSummary(
+            temp_now=-1,
+            feels_like=-5,
+            temp_min=-3,
+            temp_max=2,
+            wind_max_ms=6,
+            precip_prob=20,
+            weather_code=2,
+        )
+        w_bytes = render_morning_weather_card(weather, "28 ноября")
+        self.assertIsNotNone(w_bytes)
+        assert w_bytes is not None
+        with Image.open(io.BytesIO(w_bytes)) as im:
+            self.assertEqual(im.size, (1200, 675))
+
+        holiday = get_holiday_for_date(date(2026, 11, 29))
+        assert holiday is not None
+        h_bytes = render_holiday_card(holiday, "29 ноября")
+        self.assertIsNotNone(h_bytes)
+        assert h_bytes is not None
+        with Image.open(io.BytesIO(h_bytes)) as im2:
+            self.assertEqual(im2.size, (1200, 675))
 
 
 if __name__ == "__main__":

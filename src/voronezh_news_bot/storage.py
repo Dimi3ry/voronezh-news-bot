@@ -60,6 +60,18 @@ class NewsStorage:
                     last_item_count INTEGER NOT NULL DEFAULT 0,
                     total_posted INTEGER NOT NULL DEFAULT 0
                 );
+
+                CREATE TABLE IF NOT EXISTS submissions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sender_user_id INTEGER NOT NULL,
+                    sender_name TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    photo_file_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    decided_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_submissions_user_time ON submissions(sender_user_id, created_at);
                 """
             )
             cols = {
@@ -237,7 +249,7 @@ class NewsStorage:
             )
             self._conn.commit()
 
-    def record_source_error(self, source_id: str, error: str) -> None:
+    def record_source_error(self, source_id: str, error: str) -> int:
         now_iso = datetime.now(timezone.utc).isoformat()
         with self._lock:
             self._conn.execute(
@@ -252,7 +264,12 @@ class NewsStorage:
                 """,
                 (source_id, now_iso, error[:300]),
             )
+            row = self._conn.execute(
+                "SELECT consecutive_failures FROM source_health WHERE source_id = ?",
+                (source_id,),
+            ).fetchone()
             self._conn.commit()
+        return int(row["consecutive_failures"]) if row else 1
 
     def get_stats(self) -> dict[str, Any]:
         """Возвращает общую статистику и состояние источников."""
@@ -297,3 +314,63 @@ class NewsStorage:
             return dt.astimezone(timezone.utc)
         except ValueError:
             return None
+
+    def can_submit_from_user(self, sender_user_id: int, *, min_interval_seconds: int = 60) -> bool:
+        """Проверяет антиспам-интервал для предложки от одного подписчика."""
+        if min_interval_seconds <= 0:
+            return True
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(created_at) AS latest FROM submissions WHERE sender_user_id = ?",
+                (sender_user_id,),
+            ).fetchone()
+        if not row or not row["latest"]:
+            return True
+        try:
+            last_dt = datetime.fromisoformat(str(row["latest"]))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            return (datetime.now(timezone.utc) - last_dt).total_seconds() >= min_interval_seconds
+        except ValueError:
+            return True
+
+    def create_submission(
+        self,
+        sender_user_id: int,
+        sender_name: str,
+        text: str,
+        photo_file_id: str | None = None,
+    ) -> int:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO submissions(sender_user_id, sender_name, text, photo_file_id, status, created_at)
+                VALUES (?, ?, ?, ?, 'pending', ?)
+                """,
+                (sender_user_id, sender_name, text, photo_file_id, now_iso),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def get_submission(self, sub_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM submissions WHERE id = ?",
+                (sub_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def resolve_submission(self, sub_id: int, status: str) -> bool:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                UPDATE submissions
+                SET status = ?, decided_at = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                (status, now_iso, sub_id),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0

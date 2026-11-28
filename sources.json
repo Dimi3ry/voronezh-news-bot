@@ -69,7 +69,7 @@
     "id": "rvk_voronezh",
     "name": "РВК-Воронеж",
     "url": "https://voronezh.rosvodokanal.ru/pressroom/news/",
-    "enabled": true,
+    "enabled": false,
     "default_tag": "ЖКХ",
     "priority": 9,
     "kind": "html_rvk",
@@ -83,6 +83,46 @@
     "default_tag": "ЖКХ",
     "priority": 10,
     "kind": "html_rirenergy",
+    "assume_voronezh": true
+  },
+  {
+    "id": "vk_rvk",
+    "name": "ВК РВК-Воронеж",
+    "url": "https://vk.com/rvkvoronezh",
+    "enabled": true,
+    "default_tag": "ЖКХ",
+    "priority": 11,
+    "kind": "vk_wall",
+    "assume_voronezh": true
+  },
+  {
+    "id": "vk_merya",
+    "name": "ВК Мэрия Воронежа",
+    "url": "https://vk.com/ru_vrn",
+    "enabled": true,
+    "default_tag": "Воронеж",
+    "priority": 12,
+    "kind": "vk_wall",
+    "assume_voronezh": true
+  },
+  {
+    "id": "vk_rir",
+    "name": "ВК РИР Энерго Воронеж",
+    "url": "https://vk.com/voronezh_quadra",
+    "enabled": true,
+    "default_tag": "ЖКХ",
+    "priority": 13,
+    "kind": "vk_wall",
+    "assume_voronezh": true
+  },
+  {
+    "id": "vk_vptrans",
+    "name": "ВК Воронежпассажиртранс",
+    "url": "https://vk.com/vptrans36",
+    "enabled": true,
+    "default_tag": "Транспорт",
+    "priority": 14,
+    "kind": "vk_wall",
     "assume_voronezh": true
   }
 ]

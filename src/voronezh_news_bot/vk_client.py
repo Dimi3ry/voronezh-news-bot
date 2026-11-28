@@ -8,14 +8,15 @@ import logging
 import re
 import secrets
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
 
 from .media_utils import download_and_prepare_image
-from .models import NewsItem
-from .text_utils import format_vk_post
+from .models import FeedSource, NewsItem
+from .text_utils import format_vk_post, normalize_url, truncate_text
 
 if TYPE_CHECKING:
     from .storage import NewsStorage
@@ -570,3 +571,157 @@ class VKClient:
                     logger.warning("Не удалось загрузить фото в ВК для %s (%s), публикую текстом.", item.url, exc)
 
         return self.post_text(message, attachments=attachment)
+
+    def post_photo_and_text(self, message: str, photo_bytes: bytes, filename: str = "card.jpg") -> int:
+        """Публикует произвольное изображение и текст на стену сообщества (с фоллбэком на текст)."""
+        gid = self.resolve_group_id()
+        attachment: str | None = None
+        try:
+            attachment = self.upload_wall_photo(photo_bytes, filename, gid)
+        except (VKError, requests.RequestException, ValueError, KeyError) as exc:
+            logger.warning("Не удалось загрузить фото в ВК (%s), публикую текстом.", exc)
+        return self.post_text(message, attachments=attachment)
+
+
+def _best_vk_photo_url(photo_obj: dict[str, Any]) -> str | None:
+    sizes = photo_obj.get("sizes") or []
+    if not isinstance(sizes, list) or not sizes:
+        return None
+    best = max(
+        sizes,
+        key=lambda item: int(item.get("width") or 0) * int(item.get("height") or 0),
+    )
+    url = str(best.get("url") or "").strip()
+    return url or None
+
+
+def _split_vk_wall_text(raw_text: str) -> tuple[str, str]:
+    clean_lines = [re.sub(r"\s+", " ", line).strip() for line in raw_text.splitlines()]
+    paragraphs = [line for line in clean_lines if line and not line.startswith("#")]
+    if not paragraphs:
+        return "", ""
+
+    first = paragraphs[0]
+    if len(first) <= 150:
+        title = first.rstrip(".")
+        rest = "\n".join(paragraphs[1:]).strip()
+        return title, rest
+
+    sent_m = re.match(r"^(.{25,150}?[.!?])(?:\s+|$)(.*)$", first, re.S)
+    if sent_m:
+        title = sent_m.group(1).strip().rstrip(".")
+        tail = " ".join(part for part in (sent_m.group(2).strip(), *paragraphs[1:]) if part)
+        return title, tail
+
+    return truncate_text(first, 150), "\n".join(paragraphs).strip()
+
+
+def parse_vk_wall_posts(payload: dict[str, Any], source: FeedSource) -> list[NewsItem]:
+    """Преобразует JSON-ответ VK wall.get в список NewsItem."""
+    if "error" in payload:
+        err = payload["error"]
+        raise VKError(
+            f"VK API wall.get ({err.get('error_code')}): {err.get('error_msg')}",
+            code=int(err.get("error_code") or 0),
+        )
+
+    response = payload.get("response") or {}
+    raw_items = response.get("items") or []
+    items: list[NewsItem] = []
+
+    for post in raw_items:
+        if not isinstance(post, dict):
+            continue
+        if post.get("marked_as_ads"):
+            continue
+
+        text = str(post.get("text") or "").strip()
+        attachments = post.get("attachments") or []
+        if not text and isinstance(post.get("copy_history"), list) and post["copy_history"]:
+            origin = post["copy_history"][0]
+            if isinstance(origin, dict):
+                text = str(origin.get("text") or "").strip()
+                if not attachments:
+                    attachments = origin.get("attachments") or []
+
+        if not text:
+            continue
+
+        title, rest = _split_vk_wall_text(text)
+        if not title:
+            continue
+
+        image_url: str | None = None
+        for att in attachments:
+            if not isinstance(att, dict):
+                continue
+            if att.get("type") == "photo" and isinstance(att.get("photo"), dict):
+                image_url = _best_vk_photo_url(att["photo"])
+                if image_url:
+                    break
+            if att.get("type") == "link" and isinstance(att.get("link"), dict):
+                link_photo = att["link"].get("photo")
+                if isinstance(link_photo, dict):
+                    image_url = _best_vk_photo_url(link_photo)
+                    if image_url:
+                        break
+
+        owner_id = post.get("owner_id")
+        post_id = post.get("id")
+        post_url = f"https://vk.com/wall{owner_id}_{post_id}" if owner_id is not None and post_id else source.url
+        published_at = (
+            datetime.fromtimestamp(int(post["date"]), tz=timezone.utc)
+            if post.get("date")
+            else None
+        )
+
+        items.append(
+            NewsItem(
+                source_id=source.id,
+                source_name=source.name,
+                title=title,
+                url=post_url,
+                canonical_url=normalize_url(post_url),
+                guid=f"vk:{owner_id}_{post_id}",
+                summary=rest,
+                full_text=text,
+                image_url=image_url,
+                categories=[source.default_tag] if source.default_tag else [],
+                published_at=published_at,
+                default_tag=source.default_tag,
+            )
+        )
+    return items
+
+
+def fetch_vk_wall_source(
+    session: requests.Session,
+    access_token: str,
+    source: FeedSource,
+    *,
+    api_version: str = "5.199",
+    timeout: int = 20,
+    count: int = 15,
+    api_base: str = VK_API_BASE,
+) -> list[NewsItem]:
+    """Загружает свежие записи со стены публичного сообщества ВКонтакте через wall.get."""
+    raw = source.url.strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urlsplit(raw).path.strip("/").split("/", 1)[0]
+    raw = raw.lstrip("@").strip()
+
+    params: dict[str, Any] = {
+        "access_token": access_token.strip(),
+        "v": api_version,
+        "count": count,
+        "filter": "owner",
+    }
+    m = _RE_GROUP_NUMERIC.match(raw)
+    if m:
+        params["owner_id"] = -int(m.group(1))
+    else:
+        params["domain"] = raw
+
+    resp = session.post(f"{api_base.rstrip('/')}/wall.get", data=params, timeout=timeout)
+    resp.raise_for_status()
+    return parse_vk_wall_posts(resp.json(), source)

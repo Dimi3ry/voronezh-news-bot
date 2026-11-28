@@ -133,6 +133,29 @@ class HTMLScrapersTests(unittest.TestCase):
         )
         self.assertEqual(item.summary, "Воды не будет с 10:00 до 16:00.")
 
+    def test_enrich_item_fetches_streets_even_when_vague_summary_exists(self) -> None:
+        src = FeedSource(id="rvk", name="РВК", url="https://example.org", kind="html_rvk")
+        item = parse_rvk_news(
+            '<a href="/pressroom/news/2/" class="news-item">'
+            '<p class="news-item__title">В Воронеже отключат холодную воду в Коминтерновском районе</p>'
+            "</a>",
+            src,
+        )[0]
+        item.summary = "Специалисты проведут плановые ремонтные работы."
+        page = """
+        <html><body>
+          <nav><p>Меню сайта и контакты офисов Воронежа</p></nav>
+          <article>
+            <p>Специалисты проведут плановые ремонтные работы на сетях водоснабжения.</p>
+            <p>Воды не будет 28 ноября с 10:00 до 16:00 по адресам: ул. Лизюкова, 12, 14; ул. Хользунова, 38.</p>
+          </article>
+          <footer><p>Все права защищены</p></footer>
+        </body></html>
+        """
+        enrich_item_summary(_FakeSession(page), item)
+        self.assertIn("ул. Лизюкова, 12, 14", item.full_text)
+        self.assertNotIn("Меню сайта", item.full_text)
+
 
 if __name__ == "__main__":
     unittest.main()

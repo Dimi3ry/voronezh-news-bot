@@ -358,6 +358,34 @@ class BotWorkflowTests(unittest.TestCase):
         self.assertFalse(eve_rep.quiet_hours)
         self.assertEqual(eve_rep.posted, 1)
 
+    def test_bot_enriches_outage_streets_even_with_non_empty_vague_summary(self) -> None:
+        class _EnrichingFetcher(_FakeFetcher):
+            def enrich_summary(self, item: NewsItem) -> None:
+                item.full_text = "Отопление отключат по адресам: ул. Остужева, 10, 12; Ленинский проспект, 148."
+
+        now = datetime.now(timezone.utc)
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Железнодорожном районе Воронежа отключили отопление",
+            url="https://riavrn.ru/news/heat1",
+            canonical_url="https://riavrn.ru/news/heat1",
+            guid="heat1",
+            summary="На теплотрассе устраняют технологическое нарушение.",
+            published_at=now - timedelta(minutes=5),
+        )
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            self.settings,
+            self.sources[:1],
+            self.storage,
+            _EnrichingFetcher({"riavrn": [item]}),
+            tg,
+        )
+        report = bot.run_once()
+        self.assertEqual(report.posted, 1)
+        self.assertIn("ул. Остужева, 10, 12", item.full_text)
+
 
 if __name__ == "__main__":
     unittest.main()

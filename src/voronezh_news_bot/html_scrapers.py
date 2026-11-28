@@ -5,13 +5,21 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import requests
 
 from .models import FeedSource, NewsItem
-from .text_utils import encode_media_url, normalize_url, strip_html
+from .text_utils import (
+    clean_media_boilerplate,
+    encode_media_url,
+    has_street_details,
+    is_location_sensitive_event,
+    normalize_url,
+    strip_html,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -215,23 +223,117 @@ def parse_html_source(html_bytes: bytes, source: FeedSource) -> list[NewsItem]:
     raise ValueError(f"Неизвестный тип HTML-источника: {source.kind!r}")
 
 
+_SKIP_PAGE_TAGS = frozenset({"script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "form"})
+_BODY_BLOCK_TAGS = frozenset({"p", "li"})
+_NOISE_ATTR_RE = re.compile(
+    r"(?:nav|menu|footer|header|sidebar|comment|related|recommend|share|cookie|banner|breadcrum|social)",
+    re.IGNORECASE,
+)
+
+
+class _ArticleBodyExtractor(HTMLParser):
+    """Извлекает абзацы и списки из тела статьи (предпочитая <article>/<main>)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._noise_stack: list[bool] = []
+        self._main_depth = 0
+        self._capture_in_main = False
+        self._capture_buf: list[str] = []
+        self._main_blocks: list[str] = []
+        self._body_blocks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_text = " ".join(f"{k}={v or ''}" for k, v in attrs if k.lower() in {"class", "id", "role"})
+        is_noise = t in _SKIP_PAGE_TAGS or bool(_NOISE_ATTR_RE.search(attr_text))
+        self._noise_stack.append(is_noise)
+        if is_noise:
+            self._skip_depth += 1
+        if t in {"article", "main"} and self._skip_depth == 0:
+            self._main_depth += 1
+        if t in _BODY_BLOCK_TAGS and self._skip_depth == 0:
+            self._flush_block()
+            self._capture_in_main = self._main_depth > 0
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in _BODY_BLOCK_TAGS and self._skip_depth == 0:
+            self._flush_block()
+        if t in {"article", "main"} and self._main_depth > 0 and self._skip_depth == 0:
+            self._main_depth -= 1
+        if self._noise_stack:
+            was_noise = self._noise_stack.pop()
+            if was_noise and self._skip_depth > 0:
+                self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0 and data:
+            self._capture_buf.append(data)
+
+    def _flush_block(self) -> None:
+        raw = re.sub(r"\s+", " ", "".join(self._capture_buf)).strip()
+        self._capture_buf.clear()
+        if len(raw) < 20 and not has_street_details(raw):
+            return
+        cleaned = clean_media_boilerplate(raw)
+        if not cleaned or (len(cleaned) < 15 and not has_street_details(cleaned)):
+            return
+        target = self._main_blocks if self._capture_in_main else self._body_blocks
+        if not target or target[-1] != cleaned:
+            target.append(cleaned)
+
+    def get_paragraphs(self) -> list[str]:
+        self._flush_block()
+        main_total = sum(len(p) for p in self._main_blocks)
+        if main_total >= 80 or any(has_street_details(p) for p in self._main_blocks):
+            return self._main_blocks
+        return self._main_blocks + self._body_blocks
+
+
+def extract_article_paragraphs(page_html: str) -> list[str]:
+    """Достаёт содержательные абзацы и пункты списков с HTML-страницы новости."""
+    if not page_html:
+        return []
+    parser = _ArticleBodyExtractor()
+    parser.feed(page_html)
+    parser.close()
+    return parser.get_paragraphs()
+
+
 def enrich_item_summary(
     session: requests.Session,
     item: NewsItem,
     *,
     timeout: int = 15,
 ) -> None:
-    """Подтягивает краткое описание со страницы статьи, если его не было в карточке списка."""
-    if item.summary.strip():
+    """Догружает описание и полный текст со страницы новости (включая адреса/улицы)."""
+    need_summary = not item.summary.strip()
+    need_streets = (
+        not item.full_text.strip()
+        and is_location_sensitive_event(item.title, item.summary)
+        and not has_street_details(f"{item.title}\n{item.summary}")
+    )
+    if not need_summary and not need_streets:
         return
+
     try:
         resp = session.get(item.url, timeout=min(timeout, 12))
         resp.raise_for_status()
-        page_html = resp.text[:40000]
-        m = _RE_META_DESC.search(page_html) or _RE_META_DESC_REV.search(page_html)
-        if m:
-            desc = strip_html(m.group(1))
-            if desc and desc.lower() != item.title.lower():
-                item.summary = desc
+        page_html = resp.text[:250000]
+
+        paragraphs = extract_article_paragraphs(page_html)
+        if paragraphs and not item.full_text.strip():
+            item.full_text = "\n".join(paragraphs[:40])
+
+        if need_summary:
+            m = _RE_META_DESC.search(page_html[:50000]) or _RE_META_DESC_REV.search(page_html[:50000])
+            if m:
+                desc = strip_html(m.group(1))
+                if desc and desc.lower() != item.title.lower():
+                    item.summary = desc
+            if not item.summary.strip() and paragraphs:
+                item.summary = " ".join(paragraphs[:2])
     except Exception as exc:
         logger.debug("Не удалось получить описание страницы %s: %s", item.url, exc)

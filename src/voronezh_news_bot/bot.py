@@ -23,6 +23,8 @@ from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
 from .text_utils import (
+    has_street_details,
+    is_location_sensitive_event,
     is_urgent_news,
     is_voronezh_relevant,
     score_news_importance,
@@ -240,7 +242,13 @@ class VoronezhNewsBot:
             if stop_event is not None and stop_event.is_set():
                 break
 
-            if not item.summary and hasattr(self.fetcher, "enrich_summary"):
+            if hasattr(self.fetcher, "enrich_summary") and (
+                not item.summary.strip()
+                or (
+                    is_location_sensitive_event(item.title, item.summary)
+                    and not has_street_details(f"{item.title}\n{item.summary}\n{item.full_text}")
+                )
+            ):
                 self.fetcher.enrich_summary(item)
             item.is_urgent = is_urgent_news(item.title, item.summary)
 

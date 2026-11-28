@@ -11,8 +11,10 @@ from voronezh_news_bot.text_utils import (
     clean_media_boilerplate,
     encode_media_url,
     extract_first_image_url,
+    extract_street_snippet,
     format_telegram_post,
     format_vk_post,
+    has_street_details,
     is_urgent_news,
     is_voronezh_relevant,
     normalize_url,
@@ -190,6 +192,54 @@ class TextUtilsTests(unittest.TestCase):
         self.assertEqual(
             telegram_html_to_vk_text("☀️ <b>Доброе утро!</b>\n\n• Пункт 1"),
             "☀️ Доброе утро!\n\n• Пункт 1",
+        )
+
+    def test_street_detection_and_formatting_in_telegram_and_vk(self) -> None:
+        self.assertTrue(has_street_details("Подачу воды ограничат на ул. 9 Января и Московском проспекте"))
+        self.assertTrue(has_street_details("Движение закроют на Чернавском мосту и улице Минской"))
+        self.assertFalse(has_street_details("На ряде улиц города специалисты ведут плановые работы"))
+
+        # Из full_text подтягиваются конкретные улицы, если их нет в заголовке и кратком анонсе
+        outage_item = NewsItem(
+            source_id="rvk_voronezh",
+            source_name="РВК-Воронеж",
+            title="В Воронеже отключили холодную воду в части Коминтерновского района",
+            url="https://voronezh.rosvodokanal.ru/pressroom/news/555/",
+            canonical_url="https://voronezh.rosvodokanal.ru/pressroom/news/555",
+            guid="555",
+            summary="Специалисты приступили к аварийно-восстановительным работам.",
+            full_text=(
+                "Работы займут несколько часов. "
+                "Холодной воды нет по адресам: ул. Лизюкова, 12, 14; ул. Хользунова, 38; бульвар Победы, 20."
+            ),
+            is_urgent=True,
+        )
+        tg_outage = format_telegram_post(outage_item, max_length=1024)
+        self.assertIn("📍 <b>Адреса:</b>", tg_outage)
+        self.assertIn("ул. Лизюкова, 12, 14", tg_outage)
+        self.assertIn("бульвар Победы, 20", tg_outage)
+        self.assertLessEqual(len(tg_outage), 1024)
+
+        vk_outage = format_vk_post(outage_item)
+        self.assertIn("📍 Адреса:", vk_outage)
+        self.assertIn("ул. Хользунова, 38", vk_outage)
+
+        # Если улицы уже явно показаны в анонсе, блок адресов не дублируется
+        already_clear = NewsItem(
+            source_id="rvk_voronezh",
+            source_name="РВК-Воронеж",
+            title="На улице Минской в Воронеже отключили отопление",
+            url="https://example.org/2",
+            canonical_url="https://example.org/2",
+            guid="2",
+            summary="Тепло вернут к 18:00 на ул. Минской.",
+            full_text="Тепло вернут к 18:00 на ул. Минской.",
+        )
+        tg_clear = format_telegram_post(already_clear)
+        self.assertNotIn("📍 <b>Адреса:</b>", tg_clear)
+        self.assertEqual(
+            extract_street_snippet("Работы на ул. Остужева, 5.", title="", exclude_seen_text=""),
+            "Работы на ул. Остужева, 5.",
         )
 
 

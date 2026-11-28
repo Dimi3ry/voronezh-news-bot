@@ -500,6 +500,69 @@ _URGENT_PATTERN = re.compile(
     r"пропа\w+\s+без\s+вести|поиски\s+пропав"
 )
 
+_LOCATION_EVENT_PATTERN = re.compile(
+    r"отключ\w*|без\s+(?:отоплен\w*|воды|света|тепла|газа|электричеств\w*)|"
+    r"огранич\w*\s+(?:подач\w*|водоснабж\w*|теплоснабж\w*|движен\w*|проезд\w*)|"
+    r"перекро\w*|перекрыт\w*|закроют\s+проезд|светофор\w*|"
+    r"порыв\w*|прорыв\w*|утечк\w*|ремонт\w*\s+(?:дорог\w*|теплотрасс\w*|сет\w*|труб\w*)|"
+    r"водоканал\w*|рвк-воронеж|рир\s+энерго|квадр\w*|котельн\w*|"
+    r"авари\w*\s+(?:на\s+)?(?:сет\w*|теплосет\w*|водопровод\w*|труб\w*)|"
+    r"\b(?:дтп|пожар\w*|возгорание|эвакуац\w*)\b"
+)
+
+_STREET_PREFIX = (
+    r"(?:ул\.?|улиц[аеуы]?|пр-?т\.?|пр\.|проспект[аеу]?|"
+    r"пер\.?|переул(?:ок|ка|ке|ку|ком)?|бул\.?|б-р|бульвар[аеу]?|"
+    r"проезд[аеу]?|наб\.?|набережн(?:ая|ой|ую)|пл\.?|площад[иь]|"
+    r"мкр\.?|микрорайон[аеу]?|квартал[аеу]?|шоссе)"
+)
+
+_SPECIFIC_STREET_RE = re.compile(
+    rf"(?i:{_STREET_PREFIX})\s+(?:\d+(?:-[а-яё]+)?\s+)?(?P<name1>[А-ЯЁ][А-ЯЁа-яё0-9\-]{{1,}})"
+    r"|(?P<name2>[А-ЯЁ][а-яё\-]{2,}(?:\s+[А-ЯЁ][а-яё\-]{2,})?)\s+"
+    r"(?i:проспект[аеу]?|бульвар[аеу]?|переул(?:ок|ка|ке|ку)?|шоссе|"
+    r"набережн(?:ая|ой|ую)|мост[аеу]?|путепровод[аеу]?|площад[иь])"
+    r"|(?i:по\s+адрес[ау]м?\s*:|список\s+(?:адресов|домов|улиц)\s*:)"
+)
+
+_RE_HOUSE_NUMBERS = re.compile(
+    r"(?:д\.|дома?\s*№?)\s*\d+|(?:ул\.?|улиц[аеуы]?|проспект[аеу]?|пр-?т|пер\.?|бул\.?)\s+[^.!?\n]{2,40},\s*\d+"
+)
+_RE_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z0-9«\"•—\-])")
+_NON_BREAKING_ABBREVS = frozenset({
+    "ул", "пр", "пр-т", "пер", "бул", "б-р", "наб", "пл", "д", "к", "корп",
+    "стр", "мкр", "кв", "оф", "г", "обл", "р-н", "им", "см", "др", "ст", "ш",
+})
+_RE_TRAILING_ABBREV = re.compile(r"([A-Za-zА-Яа-яЁё\-]+)\.$")
+
+
+def _split_sentences(text: str) -> list[str]:
+    """Делит текст на предложения, не разрывая сокращения вроде ул., пер., д., мкр."""
+    parts: list[str] = []
+    start = 0
+    for m in _RE_SENTENCE_BOUNDARY.finditer(text):
+        before = text[start:m.start()]
+        abbr_m = _RE_TRAILING_ABBREV.search(before)
+        if abbr_m:
+            token = _fold_yo(abbr_m.group(1))
+            if token in _NON_BREAKING_ABBREVS or len(token) == 1:
+                continue
+        piece = text[start:m.start()].strip()
+        if piece:
+            parts.append(piece)
+        start = m.end()
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+_RE_ADDRESS_LEAD = re.compile(
+    r"^.*?\b(?P<lead>(?:по\s+(?:следующим\s+)?адресам|по\s+адресу|список\s+(?:адресов|домов|улиц)|"
+    r"под\s+ограничение\s+попал[иао]?|ограничат\s+по\s+адресам|отключат\s+по\s+адресам)\s*:\s*)",
+    re.IGNORECASE,
+)
+
 _BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?:подробност[ией]*|подробнее)\s*(?:—|-|:)?\s*(?:читайте|смотрите|узнайте|в\s+материале|на\s+сайте).*$",
@@ -545,6 +608,109 @@ def is_urgent_news(title: str, summary: str = "") -> bool:
     """Определяет критически важные городские новости для пометки ⚡️ СРОЧНО."""
     folded = _fold_yo(f"{title}\n{summary}")
     return bool(_URGENT_PATTERN.search(folded))
+
+
+def is_location_sensitive_event(title: str, summary: str = "") -> bool:
+    """Возвращает True для новостей об отключениях, перекрытиях, авариях и ЧП, где важны адреса."""
+    folded = _fold_yo(f"{title}\n{summary}")
+    return bool(_LOCATION_EVENT_PATTERN.search(folded))
+
+
+def has_street_details(text: str) -> bool:
+    """Проверяет, есть ли в тексте конкретные названия улиц, проспектов, мостов или списки адресов."""
+    return bool(text and _SPECIFIC_STREET_RE.search(text))
+
+
+def _street_name_keys(text: str) -> set[str]:
+    keys: set[str] = set()
+    for m in _SPECIFIC_STREET_RE.finditer(text):
+        raw_name = (m.group("name1") or m.group("name2") or "").strip()
+        if not raw_name:
+            continue
+        folded = _fold_yo(raw_name)
+        keys.add(folded[:5] if len(folded) >= 5 else folded)
+    return keys
+
+
+def _trim_address_intro(chunk: str, max_len: int) -> str:
+    if len(chunk) <= max_len:
+        return chunk
+    lead_m = _RE_ADDRESS_LEAD.match(chunk)
+    if lead_m:
+        tail = chunk[lead_m.end():].strip()
+        if tail and has_street_details(tail):
+            return tail
+    return chunk
+
+
+def extract_street_snippet(
+    text: str,
+    *,
+    title: str = "",
+    exclude_seen_text: str = "",
+    max_len: int = 260,
+) -> str:
+    """Извлекает из текста конкретные улицы и адреса, которых ещё нет в заголовке и показанном анонсе."""
+    if not text or not text.strip():
+        return ""
+
+    seen_text = f"{title}\n{exclude_seen_text}"
+    seen_keys = _street_name_keys(seen_text)
+    seen_has_houses = bool(_RE_HOUSE_NUMBERS.search(seen_text))
+    title_folded = _fold_yo(title.strip())
+
+    raw_chunks: list[str] = []
+    for line in text.splitlines():
+        cleaned_line = clean_media_boilerplate(line)
+        if not cleaned_line:
+            continue
+        for sent in _split_sentences(cleaned_line):
+            part = sent.strip()
+            if part:
+                raw_chunks.append(part)
+
+    selected: list[str] = []
+    seen_chunks: set[str] = set()
+    expect_address_continuation = False
+
+    for chunk in raw_chunks:
+        chunk_folded = _fold_yo(chunk)
+        if chunk_folded == title_folded or chunk_folded in seen_chunks:
+            expect_address_continuation = False
+            continue
+
+        chunk_has_streets = has_street_details(chunk)
+        is_bullet_addr = expect_address_continuation and (
+            chunk.startswith(("•", "-", "—")) or bool(re.search(r"\d+", chunk))
+        )
+        if not chunk_has_streets and not is_bullet_addr:
+            expect_address_continuation = False
+            continue
+
+        chunk_keys = _street_name_keys(chunk)
+        adds_new_street = bool(chunk_keys - seen_keys)
+        adds_houses = bool(_RE_HOUSE_NUMBERS.search(chunk)) and not seen_has_houses
+        if not adds_new_street and not adds_houses and not is_bullet_addr:
+            expect_address_continuation = chunk.endswith(":")
+            continue
+
+        compact = _trim_address_intro(chunk, max_len)
+        seen_chunks.add(chunk_folded)
+        seen_keys.update(chunk_keys)
+        if _RE_HOUSE_NUMBERS.search(compact):
+            seen_has_houses = True
+        selected.append(compact)
+        expect_address_continuation = chunk.endswith(":")
+
+        if sum(len(item) for item in selected) >= max_len:
+            break
+
+    if not selected:
+        return ""
+
+    joined = " ".join(selected)
+    joined = re.sub(r"\s{2,}", " ", joined).strip()
+    return truncate_text(joined, max_len)
 
 
 def score_news_importance(
@@ -603,6 +769,31 @@ def truncate_text(text: str, max_len: int) -> str:
     if last_space >= int(max_len * 0.55):
         cut = cut[:last_space].rstrip(" ,;:-")
     return f"{cut}…"
+
+
+def _prepare_summary_and_addresses(
+    item: NewsItem,
+    *,
+    raw_title: str,
+    include_source: bool,
+    summary_budget: int,
+    address_budget: int,
+) -> tuple[str, str]:
+    summary_clean = item.summary.strip()
+    if not include_source and summary_clean:
+        summary_clean = clean_media_boilerplate(summary_clean)
+    if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
+        summary_clean = ""
+
+    shown_summary = truncate_text(summary_clean, summary_budget) if (summary_clean and summary_budget >= 40) else ""
+    combined_source = "\n".join(part for part in (item.summary, item.full_text) if part and part.strip())
+    address_snippet = extract_street_snippet(
+        combined_source,
+        title=raw_title,
+        exclude_seen_text=shown_summary,
+        max_len=address_budget,
+    )
+    return shown_summary, address_snippet
 
 
 def format_telegram_post(
@@ -670,30 +861,61 @@ def format_telegram_post(
             header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
         return _join_sections(header, footer)[:max_length]
 
-    summary_clean = item.summary.strip()
-    if not include_source and summary_clean:
-        summary_clean = clean_media_boilerplate(summary_clean)
-    if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
-        summary_clean = ""
-        summary_clean = ""
-
-    if not summary_clean:
-        return _join_sections(header, footer)
-
-    # Отводим под описание остаток лимита, но не более 380 символов для компактного вида
     static_len = len(header) + len(footer_sep) + 2
-    max_summary_budget = min(380, max_length - static_len)
-    if max_summary_budget < 40:
+    avail_body = max_length - static_len
+    if avail_body < 40:
         return _join_sections(header, footer)
 
-    # Учитываем возможное расширение спецсимволов при html.escape
-    candidate_summary = truncate_text(summary_clean, max_summary_budget)
-    escaped_summary = html.escape(candidate_summary, quote=False)
-    while len(_join_sections(header, escaped_summary, footer)) > max_length and len(candidate_summary) > 20:
-        candidate_summary = truncate_text(candidate_summary, len(candidate_summary) - 20)
-        escaped_summary = html.escape(candidate_summary, quote=False)
+    summary_budget = min(380, avail_body)
+    address_budget = min(260, max(0, avail_body - 80))
+    shown_summary, address_snippet = _prepare_summary_and_addresses(
+        item,
+        raw_title=raw_title,
+        include_source=include_source,
+        summary_budget=summary_budget,
+        address_budget=address_budget,
+    )
 
-    return _join_sections(header, escaped_summary, footer)
+    address_block = f"📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}" if address_snippet else ""
+    if address_block and shown_summary:
+        # Оставляем гарантированное место для адреса, чтобы его не вытеснил длинный анонс
+        remaining_for_summary = avail_body - len(address_block) - 4
+        if remaining_for_summary < len(shown_summary):
+            if remaining_for_summary >= 40:
+                shown_summary, address_snippet = _prepare_summary_and_addresses(
+                    item,
+                    raw_title=raw_title,
+                    include_source=include_source,
+                    summary_budget=remaining_for_summary,
+                    address_budget=address_budget,
+                )
+                address_block = (
+                    f"📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}" if address_snippet else ""
+                )
+            else:
+                shown_summary = ""
+
+    escaped_summary = html.escape(shown_summary, quote=False) if shown_summary else ""
+    while (
+        escaped_summary
+        and len(_join_sections(header, escaped_summary, address_block, footer)) > max_length
+        and len(shown_summary) > 20
+    ):
+        shown_summary = truncate_text(shown_summary, len(shown_summary) - 20)
+        escaped_summary = html.escape(shown_summary, quote=False)
+
+    while (
+        address_block
+        and len(_join_sections(header, escaped_summary, address_block, footer)) > max_length
+        and len(address_snippet) > 30
+    ):
+        address_snippet = truncate_text(address_snippet, len(address_snippet) - 20)
+        address_block = f"📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}"
+
+    result = _join_sections(header, escaped_summary, address_block, footer)
+    if len(result) > max_length:
+        result = _join_sections(header, address_block or escaped_summary, footer)[:max_length]
+    return result
 
 
 def format_vk_post(
@@ -736,15 +958,19 @@ def format_vk_post(
     raw_title = item.title.strip()
     header = f"⚡️ СРОЧНО • {raw_title}" if item.is_urgent else f"{emoji} {raw_title}"
 
-    summary_clean = item.summary.strip()
-    if not include_source and summary_clean:
-        summary_clean = clean_media_boilerplate(summary_clean)
-    if summary_clean and _fold_yo(summary_clean) == _fold_yo(raw_title):
-        summary_clean = ""
+    shown_summary, address_snippet = _prepare_summary_and_addresses(
+        item,
+        raw_title=raw_title,
+        include_source=include_source,
+        summary_budget=1000,
+        address_budget=500,
+    )
 
     sections = [header]
-    if summary_clean:
-        sections.append(truncate_text(summary_clean, 1000))
+    if shown_summary:
+        sections.append(shown_summary)
+    if address_snippet:
+        sections.append(f"📍 Адреса: {address_snippet}")
     if footer:
         sections.append(footer)
 

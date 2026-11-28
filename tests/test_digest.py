@@ -16,6 +16,7 @@ from voronezh_news_bot.digest import (
     build_morning_brief,
     is_evening_digest_window,
     is_morning_brief_window,
+    is_quiet_hours,
 )
 from voronezh_news_bot.models import FeedSource, NewsItem
 from voronezh_news_bot.storage import NewsStorage
@@ -103,6 +104,12 @@ class DigestTests(unittest.TestCase):
         self.assertFalse(is_morning_brief_window(time(12, 0)))
         self.assertTrue(is_evening_digest_window(time(21, 15)))
         self.assertFalse(is_evening_digest_window(time(19, 0)))
+        self.assertTrue(is_quiet_hours(time(0, 0), 0, 6))
+        self.assertTrue(is_quiet_hours(time(5, 59), 0, 6))
+        self.assertFalse(is_quiet_hours(time(6, 0), 0, 6))
+        self.assertFalse(is_quiet_hours(time(23, 59), 0, 6))
+        self.assertTrue(is_quiet_hours(time(23, 30), 23, 6))
+        self.assertFalse(is_quiet_hours(time(3, 0), None, None))
 
         settings = Settings(
             telegram_bot_token="123:TEST",

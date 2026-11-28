@@ -149,6 +149,8 @@ class VKClientTests(unittest.TestCase):
                     vk_access_token="tok",
                     vk_group_id="12345",
                     post_delay_seconds=0.0,
+                    quiet_hours_start=None,
+                    quiet_hours_end=None,
                     db_path=db_path,
                 )
                 bot = VoronezhNewsBot(

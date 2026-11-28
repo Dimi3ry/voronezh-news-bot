@@ -15,6 +15,7 @@ from .digest import (
     fetch_voronezh_weather,
     is_evening_digest_window,
     is_morning_brief_window,
+    is_quiet_hours,
     local_today_str,
 )
 from .models import CycleReport, FeedSource, NewsItem
@@ -65,13 +66,31 @@ class VoronezhNewsBot:
         seed_only: bool = False,
         ignore_pause: bool = False,
         stop_event: threading.Event | None = None,
+        now_utc: datetime | None = None,
     ) -> CycleReport:
         """Выполняет один полный цикл опроса лент и публикации свежих новостей."""
         report = CycleReport()
+        utc_now = now_utc or datetime.now(timezone.utc)
 
         if not dry_run and not seed_only and not ignore_pause and self.storage.is_paused():
             report.paused = True
             logger.info("Бот на паузе — цикл публикации пропущен.")
+            return report
+
+        _, local_t = local_today_str(self.settings.timezone, utc_now)
+        if (
+            not dry_run
+            and not seed_only
+            and not ignore_pause
+            and is_quiet_hours(local_t, self.settings.quiet_hours_start, self.settings.quiet_hours_end)
+        ):
+            report.quiet_hours = True
+            logger.info(
+                "Тихие часы (%02d:00–%02d:00 %s) — публикация пропущена.",
+                self.settings.quiet_hours_start,
+                self.settings.quiet_hours_end,
+                self.settings.timezone,
+            )
             return report
 
         all_items, by_source, fetch_errors = self.fetcher.fetch_all(self.sources)
@@ -93,7 +112,7 @@ class VoronezhNewsBot:
         recent_titles = self.storage.get_recent_titles(self.settings.dedup_lookback_hours)
         seen_cycle_urls: set[str] = set()
 
-        now = datetime.now(timezone.utc)
+        now = utc_now
         epoch = datetime.fromtimestamp(0, tz=timezone.utc)
         source_map = {src.id: src for src in self.sources}
         fresh_relevant: list[NewsItem] = []
@@ -389,6 +408,7 @@ class VoronezhNewsBot:
             "posted": report.posted,
             "vk_posted": report.vk_posted,
             "paused": report.paused,
+            "quiet_hours": report.quiet_hours,
         }
 
     def handle_admin_update(self, update: dict) -> str | None:
@@ -461,12 +481,19 @@ class VoronezhNewsBot:
             stats = self.storage.get_stats()
             state_label = "⏸ На паузе" if stats["paused"] else "🟢 Работает"
             last_poll = stats["last_poll_at"] or "ещё не выполнялся"
+            quiet_line = ""
+            if self.settings.quiet_hours_start is not None and self.settings.quiet_hours_end is not None:
+                quiet_line = (
+                    f"\n• Тихие часы: <code>{self.settings.quiet_hours_start:02d}:00–"
+                    f"{self.settings.quiet_hours_end:02d}:00</code>"
+                )
             return (
                 f"📊 <b>Статус бота</b>: {state_label}\n"
                 f"• Канал: <code>{html.escape(self.settings.telegram_channel_id)}</code>\n"
                 f"• Охват: <code>{html.escape(self.settings.voronezh_scope)}</code>\n"
                 f"• Всего опубликовано: <b>{stats['total_posted']}</b>\n"
-                f"• Всего в базе: {stats['total_seen']}\n"
+                f"• Всего в базе: {stats['total_seen']}"
+                f"{quiet_line}\n"
                 f"• Последняя проверка (UTC): <code>{html.escape(str(last_poll))}</code>"
             )
 

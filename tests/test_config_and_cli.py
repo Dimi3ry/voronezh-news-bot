@@ -52,6 +52,28 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertTrue(settings.enable_evening_digest)
                 self.assertEqual(settings.http_timeout_seconds, 28)
                 self.assertEqual(settings.http_retries, 2)
+                self.assertEqual(settings.quiet_hours_start, 0)
+                self.assertEqual(settings.quiet_hours_end, 6)
+
+    def test_quiet_hours_can_be_disabled_or_customized(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text(
+                "\n".join([
+                    "QUIET_HOURS_START=off",
+                    "QUIET_HOURS_END=off",
+                ]),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True):
+                settings = load_settings(env_file, require_telegram=False)
+                self.assertIsNone(settings.quiet_hours_start)
+                self.assertIsNone(settings.quiet_hours_end)
+
+            env_file.write_text("QUIET_HOURS_START=25\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(ValueError):
+                    load_settings(env_file, require_telegram=False)
 
     def test_load_settings_rejects_placeholder_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

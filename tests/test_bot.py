@@ -60,6 +60,8 @@ class BotWorkflowTests(unittest.TestCase):
             min_importance_score=0,
             initial_post_limit=2,
             post_delay_seconds=0.0,
+            quiet_hours_start=None,
+            quiet_hours_end=None,
             db_path=self.db_path,
         )
         self.sources = [
@@ -214,6 +216,8 @@ class BotWorkflowTests(unittest.TestCase):
             initial_post_limit=2,
             max_posts_per_cycle=2,
             post_delay_seconds=0.0,
+            quiet_hours_start=None,
+            quiet_hours_end=None,
             db_path=self.db_path,
         )
         items_ria = [
@@ -287,6 +291,72 @@ class BotWorkflowTests(unittest.TestCase):
                 "В Воронеже перекроют движение на проспекте Революции",
             ],
         )
+
+    def test_quiet_hours_skips_night_posts_and_publishes_at_six_am(self) -> None:
+        night_utc = datetime(2026, 11, 28, 0, 15, tzinfo=timezone.utc)  # 03:15 МСК
+        morning_utc = datetime(2026, 11, 28, 3, 0, tzinfo=timezone.utc)  # 06:00 МСК
+        late_evening_utc = datetime(2026, 11, 27, 20, 59, tzinfo=timezone.utc)  # 23:59 МСК
+        midnight_utc = datetime(2026, 11, 27, 21, 0, tzinfo=timezone.utc)  # 00:00 МСК
+        pre_six_utc = datetime(2026, 11, 28, 2, 59, tzinfo=timezone.utc)  # 05:59 МСК
+
+        quiet_settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@voronezh_news",
+            voronezh_scope="city",
+            min_importance_score=0,
+            post_delay_seconds=0.0,
+            quiet_hours_start=0,
+            quiet_hours_end=6,
+            db_path=self.db_path,
+        )
+        items_ria = [
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже ночная новость про транспорт",
+                url="https://riavrn.ru/news/night1",
+                canonical_url="https://riavrn.ru/news/night1",
+                guid="night1",
+                published_at=night_utc - timedelta(minutes=10),
+            ),
+        ]
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            quiet_settings,
+            self.sources[:1],
+            self.storage,
+            _FakeFetcher({"riavrn": items_ria}),
+            tg,
+        )
+
+        # В 00:00, 03:15 и 05:59 МСК посты не публикуются, а новости не помечаются прочитанными
+        for ts in (midnight_utc, night_utc, pre_six_utc):
+            rep = bot.run_once(now_utc=ts)
+            self.assertTrue(rep.quiet_hours)
+            self.assertEqual(rep.posted, 0)
+            self.assertEqual(self.storage.get_stats()["total_seen"], 0)
+
+        # В 06:00 МСК ночная новость публикуется
+        morning_rep = bot.run_once(now_utc=morning_utc)
+        self.assertFalse(morning_rep.quiet_hours)
+        self.assertEqual(morning_rep.posted, 1)
+        self.assertEqual(len(tg.published), 1)
+
+        # В 23:59 МСК тихие часы ещё не наступили
+        items_ria.append(
+            NewsItem(
+                source_id="riavrn",
+                source_name="РИА «Воронеж»",
+                title="В Воронеже вечерняя новость в 23:59",
+                url="https://riavrn.ru/news/eve1",
+                canonical_url="https://riavrn.ru/news/eve1",
+                guid="eve1",
+                published_at=late_evening_utc - timedelta(minutes=5),
+            )
+        )
+        eve_rep = bot.run_once(now_utc=late_evening_utc)
+        self.assertFalse(eve_rep.quiet_hours)
+        self.assertEqual(eve_rep.posted, 1)
 
 
 if __name__ == "__main__":

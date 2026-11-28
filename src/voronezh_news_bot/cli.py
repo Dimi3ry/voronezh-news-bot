@@ -484,6 +484,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.once:
             report = bot.run_once()
+            if report.quiet_hours:
+                print(
+                    f"Тихие часы ({settings.quiet_hours_start:02d}:00–{settings.quiet_hours_end:02d}:00 "
+                    f"{settings.timezone}): публикация пропущена."
+                )
+                return 0
             vk_part = f", в_ВК={report.vk_posted}" if vk is not None else ""
             print(
                 f"Готово: опубликовано={report.posted}{vk_part}, дублей={report.duplicates_skipped}, "

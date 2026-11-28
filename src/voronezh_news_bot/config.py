@@ -162,6 +162,21 @@ def _parse_admin_ids(raw: str | None) -> tuple[int, ...]:
     return tuple(ids)
 
 
+def _parse_optional_hour(raw: str | None, default: int | None, *, name: str) -> int | None:
+    if raw is None:
+        return default
+    cleaned = raw.strip().lower()
+    if cleaned in {"", "none", "off", "false", "-1"}:
+        return None
+    try:
+        hour = int(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"{name} должен быть целым часом 0–23 или off, получено {raw!r}") from exc
+    if not 0 <= hour <= 23:
+        raise ValueError(f"{name} должен быть в диапазоне 0–23, получено {hour}")
+    return hour
+
+
 DEFAULT_EXCLUDE_KEYWORDS: tuple[str, ...] = (
     "гороскоп",
     "реклама",
@@ -208,6 +223,8 @@ class Settings:
     include_timestamp: bool = False
     enable_morning_brief: bool = True
     enable_evening_digest: bool = True
+    quiet_hours_start: int | None = 0
+    quiet_hours_end: int | None = 6
     disable_notification: bool = False
     timezone: str = "Europe/Moscow"
     db_path: Path = Path("data/news_bot.db")
@@ -289,6 +306,16 @@ def load_settings(
         include_timestamp=_parse_bool(os.environ.get("INCLUDE_TIMESTAMP"), False),
         enable_morning_brief=_parse_bool(os.environ.get("ENABLE_MORNING_BRIEF"), True),
         enable_evening_digest=_parse_bool(os.environ.get("ENABLE_EVENING_DIGEST"), True),
+        quiet_hours_start=_parse_optional_hour(
+            os.environ.get("QUIET_HOURS_START"),
+            0,
+            name="QUIET_HOURS_START",
+        ),
+        quiet_hours_end=_parse_optional_hour(
+            os.environ.get("QUIET_HOURS_END"),
+            6,
+            name="QUIET_HOURS_END",
+        ),
         disable_notification=_parse_bool(os.environ.get("DISABLE_NOTIFICATION"), False),
         timezone=os.environ.get("TIMEZONE", "Europe/Moscow").strip() or "Europe/Moscow",
         db_path=Path(os.environ.get("DB_PATH", "data/news_bot.db").strip() or "data/news_bot.db"),

@@ -197,3 +197,13 @@ def is_morning_brief_window(local_t: time) -> bool:
 
 def is_evening_digest_window(local_t: time) -> bool:
     return time(20, 50) <= local_t <= time(22, 45)
+
+
+def is_quiet_hours(local_t: time, start_hour: int | None, end_hour: int | None) -> bool:
+    """Проверяет, попадает ли локальное время в ночное окно тишины [start_hour, end_hour)."""
+    if start_hour is None or end_hour is None or start_hour == end_hour:
+        return False
+    hour = local_t.hour
+    if start_hour < end_hour:
+        return start_hour <= hour < end_hour
+    return hour >= start_hour or hour < end_hour

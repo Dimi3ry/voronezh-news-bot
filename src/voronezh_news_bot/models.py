@@ -65,6 +65,7 @@ class CycleReport:
     posted: int = 0
     vk_posted: int = 0
     paused: bool = False
+    quiet_hours: bool = False
     errors: list[str] = field(default_factory=list)
     posted_titles: list[str] = field(default_factory=list)
     posted_items: list[NewsItem] = field(default_factory=list)

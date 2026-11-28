@@ -94,6 +94,9 @@ jobs:
           VK_API_VERSION: ${{ vars.VK_API_VERSION || '5.199' }}
           VORONEZH_SCOPE: ${{ vars.VORONEZH_SCOPE || 'city' }}
           MIN_IMPORTANCE_SCORE: ${{ vars.MIN_IMPORTANCE_SCORE || '2' }}
+          ENABLE_LOW_IMPORTANCE_FALLBACK: ${{ vars.ENABLE_LOW_IMPORTANCE_FALLBACK || 'true' }}
+          FALLBACK_MIN_SCORE: ${{ vars.FALLBACK_MIN_SCORE || '0' }}
+          FALLBACK_IDLE_MINUTES: ${{ vars.FALLBACK_IDLE_MINUTES || '120' }}
           INITIAL_POST_LIMIT: ${{ vars.INITIAL_POST_LIMIT || '3' }}
           MAX_POSTS_PER_CYCLE: ${{ vars.MAX_POSTS_PER_CYCLE || '10' }}
           MAX_ITEM_AGE_HOURS: ${{ vars.MAX_ITEM_AGE_HOURS || '48' }}

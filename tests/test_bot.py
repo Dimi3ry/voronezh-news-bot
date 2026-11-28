@@ -386,6 +386,73 @@ class BotWorkflowTests(unittest.TestCase):
         self.assertEqual(report.posted, 1)
         self.assertIn("ул. Остужева, 10, 12", item.full_text)
 
+    def test_low_importance_fallback_respects_cooldown_and_skips_negative_fluff(self) -> None:
+        base_now = datetime.now(timezone.utc)
+        fallback_settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@voronezh_news",
+            voronezh_scope="city",
+            min_importance_score=2,
+            enable_low_importance_fallback=True,
+            fallback_min_score=0,
+            fallback_idle_minutes=120,
+            post_delay_seconds=0.0,
+            quiet_hours_start=None,
+            quiet_hours_end=None,
+            db_path=self.db_path,
+        )
+        # Имитируем, что бот уже инициализирован и 30 минут назад была публикация
+        seed_item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже ранее вышла важная новость",
+            url="https://riavrn.ru/news/prev",
+            canonical_url="https://riavrn.ru/news/prev",
+            guid="prev",
+            published_at=base_now - timedelta(minutes=30),
+        )
+        self.storage.record_item(seed_item, posted=True, telegram_message_id=1)
+        self.storage.mark_initialized()
+
+        neutral_item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже стартует сезон открытых катков",
+            url="https://riavrn.ru/news/rink",
+            canonical_url="https://riavrn.ru/news/rink",
+            guid="rink",
+            image_url="https://riavrn.ru/img/rink.jpg",
+            published_at=base_now - timedelta(minutes=10),
+        )
+        junk_item = NewsItem(
+            source_id="moe",
+            source_name="МОЁ! Online",
+            title="Топ самых читаемых новостей недели в Воронеже",
+            url="https://moe-online.ru/news/top",
+            canonical_url="https://moe-online.ru/news/top",
+            guid="top",
+            published_at=base_now - timedelta(minutes=5),
+        )
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            fallback_settings,
+            self.sources,
+            self.storage,
+            _FakeFetcher({"riavrn": [neutral_item], "moe": [junk_item]}),
+            tg,
+        )
+
+        # С последней публикации не прошло 120 минут -> ничего маловажного не постим
+        rep_early = bot.run_once(now_utc=base_now)
+        self.assertEqual(rep_early.posted, 0)
+        self.assertEqual(rep_early.low_importance_skipped, 2)
+
+        # Прошло больше 120 минут от последнего поста -> публикуем 1 нейтральную (но не дайджест с -6)
+        rep_idle = bot.run_once(now_utc=base_now + timedelta(hours=3))
+        self.assertEqual(rep_idle.posted, 1)
+        self.assertEqual(rep_idle.low_importance_skipped, 1)
+        self.assertEqual(tg.published[0][1], "В Воронеже стартует сезон открытых катков")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -281,3 +281,19 @@ class NewsStorage:
             "last_poll_at": self._get_state("last_poll_at"),
             "sources": [dict(row) for row in health_rows],
         }
+
+    def get_latest_posted_at(self) -> datetime | None:
+        """Возвращает UTC-время последнего реально опубликованного поста (posted = 1)."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(created_at) AS latest FROM seen_items WHERE posted = 1"
+            ).fetchone()
+        if not row or not row["latest"]:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(row["latest"]))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            return None

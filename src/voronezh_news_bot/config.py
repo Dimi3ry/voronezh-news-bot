@@ -210,6 +210,9 @@ class Settings:
     poll_interval_seconds: int = 600
     voronezh_scope: str = "city"
     min_importance_score: int = 2
+    enable_low_importance_fallback: bool = True
+    fallback_min_score: int = 0
+    fallback_idle_minutes: int = 120
     include_keywords: tuple[str, ...] = ()
     exclude_keywords: tuple[str, ...] = DEFAULT_EXCLUDE_KEYWORDS
     dedup_similarity_threshold: float = 0.62
@@ -293,6 +296,9 @@ def load_settings(
         poll_interval_seconds=poll_interval,
         voronezh_scope=scope,
         min_importance_score=max(0, int(os.environ.get("MIN_IMPORTANCE_SCORE", "2"))),
+        enable_low_importance_fallback=_parse_bool(os.environ.get("ENABLE_LOW_IMPORTANCE_FALLBACK"), True),
+        fallback_min_score=int(os.environ.get("FALLBACK_MIN_SCORE", "0")),
+        fallback_idle_minutes=max(0, int(os.environ.get("FALLBACK_IDLE_MINUTES", "120"))),
         include_keywords=_parse_csv(os.environ.get("INCLUDE_KEYWORDS")),
         exclude_keywords=exclude_keywords,
         dedup_similarity_threshold=dedup_threshold,

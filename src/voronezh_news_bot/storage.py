@@ -40,7 +40,8 @@ class NewsStorage:
                     created_at TEXT NOT NULL,
                     posted INTEGER NOT NULL DEFAULT 0,
                     telegram_message_id INTEGER,
-                    importance_score INTEGER NOT NULL DEFAULT 0
+                    importance_score INTEGER NOT NULL DEFAULT 0,
+                    summary TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_seen_canonical ON seen_items(canonical_url);
                 CREATE INDEX IF NOT EXISTS idx_seen_guid ON seen_items(source_id, guid);
@@ -81,6 +82,10 @@ class NewsStorage:
             if "importance_score" not in cols:
                 self._conn.execute(
                     "ALTER TABLE seen_items ADD COLUMN importance_score INTEGER NOT NULL DEFAULT 0"
+                )
+            if "summary" not in cols:
+                self._conn.execute(
+                    "ALTER TABLE seen_items ADD COLUMN summary TEXT NOT NULL DEFAULT ''"
                 )
             self._conn.commit()
 
@@ -154,19 +159,24 @@ class NewsStorage:
             return row is not None
 
     def get_recent_titles(self, lookback_hours: int = 72) -> list[str]:
-        """Возвращает заголовки недавно обработанных/опубликованных новостей для нечёткой дедупликации."""
+        """Возвращает заголовки недавно опубликованных новостей для нечёткой дедупликации."""
+        return [str(row["title"]) for row in self.get_recent_posted(lookback_hours)]
+
+    def get_recent_posted(self, lookback_hours: int = 72) -> list[dict[str, Any]]:
+        """Возвращает недавно опубликованные новости с кратким анонсом для антидублирования."""
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).isoformat()
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT title FROM seen_items
+                SELECT title, summary, source_id, published_at, created_at
+                FROM seen_items
                 WHERE created_at >= ? AND posted = 1
                 ORDER BY id DESC
                 LIMIT 400
                 """,
                 (cutoff,),
             ).fetchall()
-            return [str(r["title"]) for r in rows]
+            return [dict(r) for r in rows]
 
     def get_posted_since(self, hours: int = 20, limit: int = 30) -> list[dict[str, Any]]:
         """Возвращает опубликованные новости за последние N часов для вечернего дайджеста."""
@@ -174,7 +184,7 @@ class NewsStorage:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT title, importance_score, created_at
+                SELECT title, summary, importance_score, created_at
                 FROM seen_items
                 WHERE posted = 1 AND created_at >= ?
                 ORDER BY importance_score DESC, id DESC
@@ -194,17 +204,19 @@ class NewsStorage:
         """Сохраняет новость в БД и обновляет счётчик источника при публикации."""
         now_iso = datetime.now(timezone.utc).isoformat()
         pub_iso = item.published_at.isoformat() if item.published_at else None
+        summary_text = (item.summary or item.full_text or "").strip()[:600]
         with self._lock:
             self._conn.execute(
                 """
                 INSERT INTO seen_items(
                     dedup_key, canonical_url, guid, source_id, title,
-                    published_at, created_at, posted, telegram_message_id, importance_score
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    published_at, created_at, posted, telegram_message_id, importance_score, summary
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(dedup_key) DO UPDATE SET
                     posted = MAX(seen_items.posted, excluded.posted),
                     telegram_message_id = COALESCE(excluded.telegram_message_id, seen_items.telegram_message_id),
-                    importance_score = MAX(seen_items.importance_score, excluded.importance_score)
+                    importance_score = MAX(seen_items.importance_score, excluded.importance_score),
+                    summary = CASE WHEN excluded.summary != '' THEN excluded.summary ELSE seen_items.summary END
                 """,
                 (
                     item.dedup_key,
@@ -217,6 +229,7 @@ class NewsStorage:
                     1 if posted else 0,
                     telegram_message_id,
                     item.importance_score,
+                    summary_text,
                 ),
             )
             if posted:

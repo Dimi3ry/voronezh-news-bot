@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from voronezh_news_bot.config import DEFAULT_EXCLUDE_KEYWORDS
 from voronezh_news_bot.models import NewsItem
@@ -17,6 +17,7 @@ from voronezh_news_bot.text_utils import (
     has_street_details,
     is_urgent_news,
     is_voronezh_relevant,
+    items_are_similar,
     normalize_url,
     score_news_importance,
     strip_html,
@@ -45,7 +46,7 @@ class TextUtilsTests(unittest.TestCase):
         )
 
     def test_normalize_url_strips_utm(self) -> None:
-        url = "HTTPS://riavrn.ru/news/test/?utm_source=tg&utm_medium=post&id=42#frag"
+        url = "HTTPS://www.riavrn.ru/news/test/?utm_source=tg&utm_medium=post&id=42#frag"
         self.assertEqual(normalize_url(url), "https://riavrn.ru/news/test?id=42")
 
     def test_encode_media_url_cyrillic_and_spaces(self) -> None:
@@ -272,6 +273,112 @@ class TextUtilsTests(unittest.TestCase):
         self.assertEqual(
             telegram_html_to_vk_text("<blockquote>📍 <b>Адреса:</b> ул. Мира, 5</blockquote>"),
             "📍 Адреса: ул. Мира, 5",
+        )
+
+    def test_multilayer_dedup_catches_paraphrases_and_preserves_distinct_events(self) -> None:
+        now = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+
+        # Реальные дубли с разными формулировками заголовков
+        self.assertTrue(
+            items_are_similar(
+                "Воронежский «Буран» уступил СКА-ВМФ из Санкт-Петербурга",
+                "",
+                "Воронежский «Буран» уступил на своём льду",
+                "",
+                time_a=now,
+                time_b=now - timedelta(hours=1),
+            )
+        )
+        self.assertTrue(
+            titles_are_similar(
+                "Две улицы частично остались без тепла в Воронеже",
+                "Две улицы в центре Воронежа остались без горячей воды и отопления",
+            )
+        )
+        self.assertTrue(
+            titles_are_similar(
+                "Две улицы в центре Воронежа остались без горячей воды и отопления",
+                "Горячую воду и отопление отключили в центре Воронежа из-за ремонта",
+            )
+        )
+        self.assertTrue(
+            items_are_similar(
+                "Движение у стадиона «Факел» в Воронеже закроют 30 ноября",
+                "",
+                "Парковку и движение запретят в Воронеже из-за матча «Факела»",
+                "",
+                time_a=now,
+                time_b=now - timedelta(hours=20),
+            )
+        )
+        self.assertTrue(
+            items_are_similar(
+                "Морозными станут последние выходные осени для воронежцев",
+                "",
+                "Последние выходные ноября в Воронеже будут пасмурными и холодными",
+                "",
+                time_a=now,
+                time_b=now - timedelta(hours=1),
+            )
+        )
+        # Совпадение по анонсу/улице при общем заголовке (например, из поста ВК)
+        self.assertTrue(
+            items_are_similar(
+                "На улице Минской отключили отопление",
+                "Теплоэнергетики проводят ремонт на участке теплосети.",
+                "Уважаемые воронежцы!",
+                "Подачу отопления временно ограничили на ул. Минской из-за ремонта на теплосети.",
+                time_a=now,
+                time_b=now - timedelta(hours=2),
+            )
+        )
+
+        # Разные события НЕ должны склеиваться
+        self.assertFalse(
+            items_are_similar(
+                "Прогноз погоды в Воронеже на пятницу, 27 ноября",
+                "",
+                "Прогноз погоды в Воронеже на субботу, 28 ноября",
+                "",
+                time_a=now,
+                time_b=now - timedelta(hours=12),
+            )
+        )
+        self.assertFalse(
+            items_are_similar(
+                "На улице Минской отключили отопление",
+                "",
+                "На улице Лизюкова отключили отопление",
+                "",
+                time_a=now,
+                time_b=now - timedelta(hours=2),
+            )
+        )
+        self.assertFalse(
+            items_are_similar(
+                "На улице Минской отключили отопление",
+                "",
+                "На улице Минской восстановили подачу отопления",
+                "",
+                time_a=now,
+                time_b=now - timedelta(hours=3),
+            )
+        )
+        self.assertFalse(
+            titles_are_similar(
+                "В Воронеже запустили новые автобусы на маршрут №90",
+                "В Воронеже запустили новые автобусы на маршрут №52",
+            )
+        )
+        self.assertFalse(
+            items_are_similar(
+                "Воронежский «Буран» уступил СКА-ВМФ",
+                "",
+                "Воронежский «Буран» уступил на своём льду",
+                "",
+                time_a=now,
+                time_b=now - timedelta(hours=72),
+            )
         )
 
 

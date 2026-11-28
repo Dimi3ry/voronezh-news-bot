@@ -31,6 +31,7 @@ class StorageTests(unittest.TestCase):
             url="https://riavrn.ru/news/10",
             canonical_url="https://riavrn.ru/news/10",
             guid="guid-10",
+            summary="Движение по новому путепроводу уже запущено.",
             published_at=datetime.now(timezone.utc),
         )
         self.assertFalse(self.storage.has_seen(item))
@@ -38,6 +39,9 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(self.storage.is_initialized())
         self.assertTrue(self.storage.has_seen(item))
         self.assertEqual(self.storage.get_recent_titles(), ["В Воронеже открыли новый мост"])
+        recent_posted = self.storage.get_recent_posted()
+        self.assertEqual(len(recent_posted), 1)
+        self.assertIn("новому путепроводу", recent_posted[0]["summary"])
 
         stats = self.storage.get_stats()
         self.assertEqual(stats["total_seen"], 1)

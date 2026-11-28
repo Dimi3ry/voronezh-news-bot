@@ -669,6 +669,100 @@ class BotWorkflowTests(unittest.TestCase):
         r4 = bot.run_once()
         self.assertEqual(r4.posted, 0)
 
+    def test_cross_run_and_post_enrichment_dedup_picks_next_fresh_news(self) -> None:
+        class _EnrichingDuplicateFetcher(_FakeFetcher):
+            def enrich_summary(self, item: NewsItem) -> None:
+                if item.guid == "vague-outage":
+                    item.summary = (
+                        "Специалисты ограничили подачу отопления на ул. Остужева, 10, 12 до вечера."
+                    )
+
+        now = datetime.now(timezone.utc)
+        first = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже на улице Остужева отключили тепло в домах",
+            url="https://riavrn.ru/news/ostuzheva-1",
+            canonical_url="https://riavrn.ru/news/ostuzheva-1",
+            guid="ostuzheva-1",
+            summary="Отопления нет на ул. Остужева, 10 и 12.",
+            published_at=now - timedelta(hours=2),
+        )
+        self.storage.record_item(first, posted=True, telegram_message_id=10)
+        self.storage.mark_initialized()
+
+        # 1) Прямой пересказ предыдущей новости из другого источника
+        buran_dup = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="Воронежский «Буран» уступил СКА-ВМФ из Санкт-Петербурга",
+            url="https://riavrn.ru/news/buran-1",
+            canonical_url="https://riavrn.ru/news/buran-1",
+            guid="buran-1",
+            published_at=now - timedelta(hours=1),
+        )
+        self.storage.record_item(buran_dup, posted=True, telegram_message_id=11)
+
+        # Кандидаты в новом прогоне:
+        # - перефразированный «Буран» (должен отсеяться сразу),
+        # - объявление теплосетей без анонса (после enrich_summary совпадёт по ул. Остужева с `first`),
+        # - действительно свежая новость (должна опубликоваться вместо дублей).
+        vague_outage = NewsItem(
+            source_id="rirenergy_voronezh",
+            source_name="РИР Энерго",
+            title="В Железнодорожном районе Воронежа отключили отопление",
+            url="https://voronezh.rirenergy.ru/news/vague",
+            canonical_url="https://voronezh.rirenergy.ru/news/vague",
+            guid="vague-outage",
+            summary="",
+            published_at=now - timedelta(minutes=15),
+        )
+        buran_reworded = NewsItem(
+            source_id="moe",
+            source_name="МОЁ! Online",
+            title="Воронежский «Буран» уступил на своём льду",
+            url="https://moe-online.ru/news/buran-2",
+            canonical_url="https://moe-online.ru/news/buran-2",
+            guid="buran-2",
+            published_at=now - timedelta(minutes=20),
+        )
+        fresh_news = NewsItem(
+            source_id="moe",
+            source_name="МОЁ! Online",
+            title="В Воронеже запустили новый автобусный маршрут до микрорайона Шилово",
+            url="https://moe-online.ru/news/fresh-bus",
+            canonical_url="https://moe-online.ru/news/fresh-bus",
+            guid="fresh-bus",
+            published_at=now - timedelta(minutes=5),
+        )
+
+        tg = _FakeTelegram()
+        sources = self.sources + [
+            FeedSource(
+                id="rirenergy_voronezh",
+                name="РИР Энерго",
+                url="https://voronezh.rirenergy.ru/press/news/",
+                assume_voronezh=True,
+            ),
+        ]
+        bot = VoronezhNewsBot(
+            self.settings,
+            sources,
+            self.storage,
+            _EnrichingDuplicateFetcher({
+                "moe": [buran_reworded, fresh_news],
+                "rirenergy_voronezh": [vague_outage],
+            }),
+            tg,
+        )
+        report = bot.run_once(now_utc=now)
+        self.assertEqual(report.duplicates_skipped, 2)
+        self.assertEqual(report.posted, 1)
+        self.assertEqual(
+            [title for _, title in tg.published],
+            ["В Воронеже запустили новый автобусный маршрут до микрорайона Шилово"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

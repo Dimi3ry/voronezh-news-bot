@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
@@ -34,12 +35,23 @@ _DEDUP_STOPWORDS = frozenset({
     "в", "во", "на", "по", "из", "за", "от", "до", "для", "под", "над", "при",
     "о", "об", "обо", "и", "а", "но", "или", "что", "как", "к", "ко", "с", "со",
     "у", "не", "ни", "ли", "бы", "же", "это", "этот", "эта", "эти", "того", "его",
-    "ее", "их", "свой", "стал", "стала", "стали", "стало", "будет", "будут",
-    "может", "могут", "после", "перед", "через", "между", "более", "около",
-    "воронеж", "воронеже", "воронежа", "воронежу", "воронежской", "воронежская",
-    "воронежскую", "воронежском", "область", "области", "район", "районе", "районы",
-    "районов", "город", "городе", "города", "фото", "видео", "рассказали",
-    "сообщили", "назвали", "появилась", "появился", "появились",
+    "ее", "их", "свой", "своя", "свое", "свои", "своем", "своей", "своих",
+    "стал", "стала", "стали", "стало", "станет", "станут",
+    "было", "были", "была", "был", "быть", "будет", "будут",
+    "может", "могут", "после", "перед", "через", "между", "более", "менее", "около",
+    "без", "два", "две", "три", "уже", "еще", "все", "всех", "всей", "также",
+    "пока", "лишь", "только", "очень", "снова", "опять", "часть", "частично",
+    "несколько", "много", "ряде", "один", "одна", "одно",
+    "область", "области", "областной", "областного", "областном", "областная",
+    "район", "районе", "районы", "районов",
+    "город", "городе", "города", "городской", "городского", "городском",
+    "горожан", "горожане", "горожанам", "жители", "жителей", "жителям", "житель",
+    "фото", "видео", "рассказали", "рассказал", "рассказала", "рассказывают",
+    "сообщили", "сообщил", "сообщила", "сообщают", "предупредили", "предупредил",
+    "предупредила", "предупреждают", "заявили", "заявил", "заявила",
+    "отметили", "отметил", "отметила", "напомнили", "напомнил", "напомнила",
+    "выяснили", "выяснилось", "оказалось", "назвали", "появилась", "появился", "появились",
+    "опубликовали", "показали", "поделились",
 })
 
 # Признаки города Воронежа (городские топонимы, учреждения, клубы, администрация)
@@ -349,9 +361,12 @@ def normalize_url(url: str | None) -> str:
     path = parts.path or "/"
     if path != "/" and path.endswith("/"):
         path = path.rstrip("/")
+    netloc = parts.netloc.lower()
+    if netloc.startswith("www."):
+        netloc = netloc[4:]
     return urlunsplit((
         parts.scheme.lower(),
-        parts.netloc.lower(),
+        netloc,
         path,
         urlencode(filtered_query),
         "",
@@ -429,16 +444,213 @@ def is_voronezh_relevant(
     return False
 
 
+_RU_INFLECTION_ENDINGS: tuple[str, ...] = (
+    "иями", "ями", "ами", "ией", "ьем", "ием", "иям", "иях",
+    "ого", "его", "ому", "ему", "ыми", "ими",
+    "утся", "ются", "ались", "ились", "елись", "алась", "илась",
+    "ится", "ется", "али", "или", "ели", "ала", "ила", "ела",
+    "ая", "яя", "ое", "ее", "ые", "ие", "ый", "ий", "ой", "ых", "их", "ую", "юю",
+    "ов", "ев", "ия", "ья", "ие", "ье", "ию", "ью", "ам", "ям", "ах", "ях",
+    "ом", "ем", "ей", "ии", "ут", "ют", "ат", "ят", "ет", "ит", "ал", "ил", "ел",
+    "ть", "ся", "сь", "а", "я", "о", "е", "у", "ю", "ы", "и", "ь",
+)
+
+_RE_DEDUP_LEFT_WITHOUT = re.compile(r"\bостал\w*\s+без\b")
+_RE_DEDUP_DEPRIVED = re.compile(
+    r"\bлишил\w*\b(?=\s+(?:холодн\w*\s+|горяч\w*\s+|питьев\w*\s+)?"
+    r"(?:тепл\w*|отоплен\w*|вод\w*|свет\w*|газ\w*|электричеств\w*))"
+)
+_RE_DEDUP_HEAT_NOUN = re.compile(
+    r"(\b(?:без|отключ\w*|подач\w*|огранич\w*|нет|верну\w*|восстанов\w*|возобнов\w*)"
+    r"\b[^.!?\n]{0,35}?)\bтепл[аоуе]\b"
+)
+_RE_DEDUP_GVS = re.compile(r"\bгвс\b")
+_RE_DEDUP_HVS = re.compile(r"\bхвс\b")
+_RE_DEDUP_HEAT_SUPPLY = re.compile(r"\bтеплоснабжен\w*\b")
+_RE_DEDUP_WATER_SUPPLY = re.compile(r"\bводоснабжен\w*\b")
+_RE_DEDUP_LOSS = re.compile(r"\b(?:уступ\w*|проигр\w*|потерпел\w*\s+поражен\w*)\b")
+_RE_DEDUP_WIN = re.compile(r"\b(?:обыгр\w*|выигр\w*|разгром\w*)\b")
+_RE_DEDUP_TRAFFIC_CTX = re.compile(r"\b(?:движен\w*|проезд\w*|парковк\w*|мост\w*|перекрест\w*)\b")
+_RE_DEDUP_TRAFFIC_ACT = re.compile(
+    r"\b(?:перекро\w*|перекрыт\w*|перекрыв\w*|закро\w*|закрыт\w*|запрет\w*|огранич\w*)\b"
+)
+_RE_DEDUP_FIRE = re.compile(r"\b(?:возгоран\w*|загорел\w*|горит|горят|вспыхнул\w*)\b")
+_RE_DEDUP_DEATH = re.compile(r"\b(?:скончал\w*|умер\w*|погиб\w*)\b")
+_RE_DEDUP_ICE = re.compile(r"\b(?:льда|льду|льдом)\b")
+
+_RE_CALENDAR_DATE = re.compile(
+    r"\b(\d{1,2})\s+(январ\w*|феврал\w*|март\w*|апрел\w*|ма[йяею]|"
+    r"июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)\b"
+)
+_RE_ROUTE_NUM = re.compile(
+    r"(?:\b(?:маршрут\w*|автобус\w*|троллейбус\w*|трамва\w*)\s*(?:№\s*)?|№\s*)(\d{1,3})\b"
+)
+_RE_RESTORE_ACTION = re.compile(
+    r"\b(?:вернул\w*|возобнов\w*|восстанов\w*|появил\w*\s+(?:вода|свет|тепло|отоплени\w*)|"
+    r"дали\s+(?:тепло|воду|свет|отопление))\b"
+)
+_RE_OUTAGE_ACTION = re.compile(
+    r"\b(?:отключ\w*|без\s+(?:холодн\w*\s+|горяч\w*\s+)?(?:воды|тепла|света|отопления|газа)|"
+    r"осталис\w*\s+без|прорыв\w*|порыв\w*|"
+    r"огранич\w*[^.!?\n]{0,25}?(?:подач\w*|водоснабж\w*|теплоснабж\w*|отоплен\w*|вод\w*|тепл\w*)|"
+    r"подач\w*[^.!?\n]{0,25}?огранич\w*)\b"
+)
+_RE_STADIUM_TEAM = re.compile(
+    r"\bстадион\w*\s+(?:«|\"|')?(?:факел|буран)\w*(?:»|\"|')?"
+)
+_RE_CLUB_BURAN = re.compile(r"\bбуран\w*\b")
+_RE_CLUB_FAKEL = re.compile(r"\bфакел\w*\b")
+_RE_ACCIDENT_ACTION = re.compile(r"\b(?:дтп|сбил\w*|врезал\w*|столкн\w*)\b")
+_RE_WEEKEND_FORECAST_WORDS = re.compile(
+    r"\b(?:погод\w*|синоптик\w*|мороз\w*|пасмур\w*|осадк\w*|снегопад\w*|потепле\w*|похолода\w*|"
+    r"холодн\w*(?!\s+вод)|тепл\w*(?!\s+(?:трасс|сет|энерг|снабж|дом|кварт)))\b"
+)
+_RE_WEEKEND_WORD = re.compile(r"\bвыходн\w*\b")
+
+
+def _ru_stem(word: str) -> str:
+    stem = word
+    if len(stem) >= 4 and "а" <= stem[0] <= "я":
+        for suf in _RU_INFLECTION_ENDINGS:
+            if stem.endswith(suf) and len(stem) - len(suf) >= 3:
+                stem = stem[: -len(suf)]
+                break
+    return stem[:5] if len(stem) >= 5 else stem
+
+
+def _normalize_dedup_phrases(folded: str) -> str:
+    text = _RE_DEDUP_LEFT_WITHOUT.sub(" отключ ", folded)
+    text = _RE_DEDUP_DEPRIVED.sub(" отключ ", text)
+    text = _RE_DEDUP_HEAT_NOUN.sub(r"\1 отопление", text)
+    text = _RE_DEDUP_GVS.sub(" горячая вода ", text)
+    text = _RE_DEDUP_HVS.sub(" холодная вода ", text)
+    text = _RE_DEDUP_HEAT_SUPPLY.sub(" отопление ", text)
+    text = _RE_DEDUP_WATER_SUPPLY.sub(" вода ", text)
+    text = _RE_DEDUP_LOSS.sub(" проиграл ", text)
+    text = _RE_DEDUP_WIN.sub(" победа ", text)
+    if _RE_DEDUP_TRAFFIC_CTX.search(text):
+        text = _RE_DEDUP_TRAFFIC_ACT.sub(" перекры ", text)
+    text = _RE_DEDUP_FIRE.sub(" пожар ", text)
+    text = _RE_DEDUP_DEATH.sub(" погиб ", text)
+    text = _RE_DEDUP_ICE.sub(" лед ", text)
+    return text
+
+
 def tokenize_for_dedup(title: str) -> set[str]:
-    """Извлекает нормализованные основы значимых слов из заголовка для поиска дублей."""
-    folded = _fold_yo(title)
+    """Извлекает нормализованные основы значимых слов и синонимов для поиска дублей."""
+    folded = _normalize_dedup_phrases(_fold_yo(title))
     tokens: set[str] = set()
     for word in _RE_WORD.findall(folded):
+        if word.isdigit():
+            if len(word) >= 2:
+                tokens.add(word)
+            continue
         if len(word) < 3 or word in _DEDUP_STOPWORDS:
             continue
-        stem = word[:5] if len(word) >= 5 else word
-        tokens.add(stem)
+        if word.startswith("воронеж") and len(word) <= 13:
+            continue
+        tokens.add(_ru_stem(word))
     return tokens
+
+
+def _extract_calendar_dates(folded_text: str) -> set[tuple[str, str]]:
+    return {(m.group(1).lstrip("0") or "0", m.group(2)[:3]) for m in _RE_CALENDAR_DATE.finditer(folded_text)}
+
+
+def _extract_route_numbers(folded_text: str) -> set[str]:
+    return {m.group(1) for m in _RE_ROUTE_NUM.finditer(folded_text)}
+
+
+def _has_conflicting_anchors(title_a: str, title_b: str) -> bool:
+    """Возвращает True, если заголовки явно относятся к разным датам, маршрутам, улицам или фазе аварии."""
+    norm_a = _fold_yo(title_a)
+    norm_b = _fold_yo(title_b)
+
+    dates_a = _extract_calendar_dates(norm_a)
+    dates_b = _extract_calendar_dates(norm_b)
+    if dates_a and dates_b and dates_a.isdisjoint(dates_b):
+        return True
+
+    routes_a = _extract_route_numbers(norm_a)
+    routes_b = _extract_route_numbers(norm_b)
+    if routes_a and routes_b and routes_a.isdisjoint(routes_b):
+        return True
+
+    streets_a = _street_name_keys(title_a)
+    streets_b = _street_name_keys(title_b)
+    if streets_a and streets_b and streets_a.isdisjoint(streets_b):
+        return True
+
+    restore_a = bool(_RE_RESTORE_ACTION.search(norm_a))
+    restore_b = bool(_RE_RESTORE_ACTION.search(norm_b))
+    outage_a = bool(_RE_OUTAGE_ACTION.search(norm_a)) and not restore_a
+    outage_b = bool(_RE_OUTAGE_ACTION.search(norm_b)) and not restore_b
+    if (restore_a and outage_b) or (restore_b and outage_a):
+        return True
+
+    return False
+
+
+def _within_hours(time_a: datetime | None, time_b: datetime | None, max_hours: float) -> bool:
+    if time_a is None or time_b is None:
+        return True
+    dt_a = time_a if time_a.tzinfo is not None else time_a.replace(tzinfo=timezone.utc)
+    dt_b = time_b if time_b.tzinfo is not None else time_b.replace(tzinfo=timezone.utc)
+    return abs((dt_a - dt_b).total_seconds()) <= max_hours * 3600.0
+
+
+def _dedup_lead(summary: str, full_text: str = "", max_chars: int = 320) -> str:
+    raw = (summary or full_text or "").strip()
+    if not raw:
+        return ""
+    return clean_media_boilerplate(raw)[:max_chars]
+
+
+def _same_sports_match(
+    text_a: str,
+    text_b: str,
+    *,
+    time_a: datetime | None,
+    time_b: datetime | None,
+) -> bool:
+    if not _within_hours(time_a, time_b, 36.0):
+        return False
+
+    def _club_and_outcome(raw: str) -> tuple[set[str], set[str]]:
+        folded = _RE_STADIUM_TEAM.sub(" ", _fold_yo(raw))
+        clubs: set[str] = set()
+        if _RE_CLUB_BURAN.search(folded):
+            clubs.add("буран")
+        if _RE_CLUB_FAKEL.search(folded):
+            clubs.add("факел")
+        if not clubs:
+            return clubs, set()
+        outcomes: set[str] = set()
+        if _RE_DEDUP_LOSS.search(folded):
+            outcomes.add("loss")
+        if _RE_DEDUP_WIN.search(folded) or re.search(r"\bпобед\w*\b", folded):
+            outcomes.add("win")
+        if re.search(r"\b(?:вничь\w*|ничь\w*)\b", folded):
+            outcomes.add("draw")
+        return clubs, outcomes
+
+    clubs_a, out_a = _club_and_outcome(text_a)
+    clubs_b, out_b = _club_and_outcome(text_b)
+    return bool(clubs_a & clubs_b) and bool(out_a) and out_a == out_b
+
+
+def _event_categories(text: str) -> set[str]:
+    folded = _fold_yo(text)
+    cats: set[str] = set()
+    if _RE_OUTAGE_ACTION.search(folded):
+        cats.add("outage")
+    if _RE_DEDUP_TRAFFIC_CTX.search(folded) and _RE_DEDUP_TRAFFIC_ACT.search(folded):
+        cats.add("closure")
+    if _RE_DEDUP_FIRE.search(folded) or "пожар" in folded:
+        cats.add("fire")
+    if _RE_ACCIDENT_ACTION.search(folded):
+        cats.add("accident")
+    return cats
 
 
 def titles_are_similar(
@@ -456,6 +668,9 @@ def titles_are_similar(
     if norm_a == norm_b:
         return True
 
+    if _has_conflicting_anchors(title_a, title_b):
+        return False
+
     tokens_a = tokenize_for_dedup(norm_a)
     tokens_b = tokenize_for_dedup(norm_b)
     if tokens_a and tokens_b:
@@ -469,7 +684,111 @@ def titles_are_similar(
             return True
 
     seq_ratio = SequenceMatcher(None, norm_a, norm_b).ratio()
-    return seq_ratio >= max(threshold + 0.16, 0.80)
+    if not tokens_a or not tokens_b:
+        return seq_ratio >= max(threshold + 0.16, 0.80)
+    return seq_ratio >= 0.92
+
+
+def _same_landmark_closure(body_a: str, body_b: str, *, time_a: datetime | None, time_b: datetime | None) -> bool:
+    if not _within_hours(time_a, time_b, 36.0):
+        return False
+    cats_a = _event_categories(body_a)
+    cats_b = _event_categories(body_b)
+    if "closure" not in cats_a or "closure" not in cats_b:
+        return False
+    folded_a = _fold_yo(body_a)
+    folded_b = _fold_yo(body_b)
+    return bool(_RE_CLUB_FAKEL.search(folded_a) and _RE_CLUB_FAKEL.search(folded_b))
+
+
+def _same_weekend_forecast(
+    title_a: str,
+    title_b: str,
+    tokens_ta: set[str],
+    tokens_tb: set[str],
+    *,
+    time_a: datetime | None,
+    time_b: datetime | None,
+) -> bool:
+    if not _within_hours(time_a, time_b, 36.0):
+        return False
+    folded_a = _fold_yo(title_a)
+    folded_b = _fold_yo(title_b)
+    if not (_RE_WEEKEND_WORD.search(folded_a) and _RE_WEEKEND_WORD.search(folded_b)):
+        return False
+    if not (_RE_WEEKEND_FORECAST_WORDS.search(folded_a) and _RE_WEEKEND_FORECAST_WORDS.search(folded_b)):
+        return False
+    return len(tokens_ta & tokens_tb) >= 2
+
+
+def items_are_similar(
+    title_a: str,
+    summary_a: str = "",
+    title_b: str = "",
+    summary_b: str = "",
+    *,
+    full_text_a: str = "",
+    full_text_b: str = "",
+    threshold: float = 0.62,
+    time_a: datetime | None = None,
+    time_b: datetime | None = None,
+) -> bool:
+    """Многоуровневая проверка дублирования двух новостей по заголовкам, анонсам и ключевым деталям."""
+    if threshold >= 1.0:
+        return False
+    if titles_are_similar(title_a, title_b, threshold=threshold):
+        return True
+    if _has_conflicting_anchors(title_a, title_b):
+        return False
+
+    lead_a = _dedup_lead(summary_a, full_text_a)
+    lead_b = _dedup_lead(summary_b, full_text_b)
+    body_a = f"{title_a}\n{lead_a}".strip()
+    body_b = f"{title_b}\n{lead_b}".strip()
+
+    if _same_sports_match(body_a, body_b, time_a=time_a, time_b=time_b):
+        return True
+    if _same_landmark_closure(body_a, body_b, time_a=time_a, time_b=time_b):
+        return True
+
+    tokens_ta = tokenize_for_dedup(title_a)
+    tokens_tb = tokenize_for_dedup(title_b)
+    if _same_weekend_forecast(title_a, title_b, tokens_ta, tokens_tb, time_a=time_a, time_b=time_b):
+        return True
+
+    streets_a = _street_name_keys(body_a)
+    streets_b = _street_name_keys(body_b)
+    shared_streets = bool(streets_a & streets_b)
+    if shared_streets and _within_hours(time_a, time_b, 36.0):
+        if _event_categories(body_a) & _event_categories(body_b):
+            return True
+    if streets_a and streets_b and not shared_streets:
+        return False
+
+    if not lead_a and not lead_b:
+        return False
+
+    tokens_la = tokenize_for_dedup(body_a)
+    tokens_lb = tokenize_for_dedup(body_b)
+    title_shared = len(tokens_ta & tokens_tb)
+
+    cover_ratio = max(threshold + 0.13, 0.75)
+    if tokens_ta and tokens_lb and len(tokens_ta) >= 3 and (title_shared >= 1 or shared_streets):
+        if (len(tokens_ta & tokens_lb) / len(tokens_ta)) >= cover_ratio:
+            return True
+    if tokens_tb and tokens_la and len(tokens_tb) >= 3 and (title_shared >= 1 or shared_streets):
+        if (len(tokens_tb & tokens_la) / len(tokens_tb)) >= cover_ratio:
+            return True
+
+    if len(tokens_la) >= 5 and len(tokens_lb) >= 5 and (title_shared >= 1 or shared_streets):
+        inter = len(tokens_la & tokens_lb)
+        if inter >= 4:
+            jaccard = inter / len(tokens_la | tokens_lb)
+            overlap = inter / min(len(tokens_la), len(tokens_lb))
+            if jaccard >= max(threshold - 0.14, 0.46) or overlap >= max(threshold + 0.04, 0.66):
+                return True
+
+    return False
 
 
 def _match_topic(categories: list[str], title: str, summary: str = "") -> tuple[str, str]:

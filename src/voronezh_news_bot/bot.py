@@ -38,9 +38,9 @@ from .text_utils import (
     is_location_sensitive_event,
     is_urgent_news,
     is_voronezh_relevant,
+    items_are_similar,
     score_news_importance,
     telegram_html_to_vk_text,
-    titles_are_similar,
 )
 from .vk_client import VKClient, VKError
 
@@ -54,6 +54,39 @@ _RU_MONTHS_GEN: tuple[str, ...] = (
 
 def _format_ru_date(local_dt: datetime) -> str:
     return f"{local_dt.day} {_RU_MONTHS_GEN[local_dt.month - 1]}"
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _matches_recent_posted(
+    item: NewsItem,
+    recent_posted: list[dict[str, object]],
+    threshold: float,
+) -> bool:
+    for prev in recent_posted:
+        prev_time = _parse_iso_utc(str(prev.get("published_at") or prev.get("created_at") or ""))
+        if items_are_similar(
+            item.title,
+            item.summary,
+            str(prev.get("title") or ""),
+            str(prev.get("summary") or ""),
+            full_text_a=item.full_text,
+            threshold=threshold,
+            time_a=item.published_at,
+            time_b=prev_time,
+        ):
+            return True
+    return False
 
 
 class VoronezhNewsBot:
@@ -141,7 +174,7 @@ class VoronezhNewsBot:
                 report.errors.append(f"{source_id}: {err}")
 
         already_initialized = self.storage.is_initialized()
-        recent_titles = self.storage.get_recent_titles(self.settings.dedup_lookback_hours)
+        recent_posted = self.storage.get_recent_posted(self.settings.dedup_lookback_hours)
         seen_cycle_urls: set[str] = set()
 
         now = utc_now
@@ -176,10 +209,7 @@ class VoronezhNewsBot:
                 report.filtered_out += 1
                 continue
 
-            if any(
-                titles_are_similar(item.title, prev, self.settings.dedup_similarity_threshold)
-                for prev in recent_titles
-            ):
+            if _matches_recent_posted(item, recent_posted, self.settings.dedup_similarity_threshold):
                 report.duplicates_skipped += 1
                 if not dry_run:
                     self.storage.record_item(item, posted=False)
@@ -195,7 +225,20 @@ class VoronezhNewsBot:
         for item in fresh_relevant:
             matched_cluster = None
             for rep, src_ids, members in clusters:
-                if titles_are_similar(item.title, rep.title, self.settings.dedup_similarity_threshold):
+                if any(
+                    items_are_similar(
+                        item.title,
+                        item.summary,
+                        member.title,
+                        member.summary,
+                        full_text_a=item.full_text,
+                        full_text_b=member.full_text,
+                        threshold=self.settings.dedup_similarity_threshold,
+                        time_a=item.published_at,
+                        time_b=member.published_at,
+                    )
+                    for member in members
+                ):
                     matched_cluster = (rep, src_ids, members)
                     break
             if matched_cluster is not None:
@@ -259,6 +302,7 @@ class VoronezhNewsBot:
             reverse=True,
         )
 
+        backup_queue: list[tuple[NewsItem, bool]] = []
         if not already_initialized:
             limit = self.settings.initial_post_limit
             to_publish = candidates[:limit]
@@ -268,9 +312,12 @@ class VoronezhNewsBot:
                     self.storage.record_item(item, posted=False)
             report.seeded_skipped += len(to_seed)
         else:
-            to_publish = candidates[: self.settings.max_posts_per_cycle]
+            limit = self.settings.max_posts_per_cycle
+            to_publish = candidates[:limit]
+            backup_queue.extend((cand, False) for cand in candidates[limit:])
 
-        if not to_publish and self.settings.enable_low_importance_fallback and fallback_pool:
+        idle_ok = False
+        if self.settings.enable_low_importance_fallback and fallback_pool:
             latest_posted_at = self.storage.get_latest_posted_at() if already_initialized else None
             idle_ok = (
                 self.settings.fallback_idle_minutes <= 0
@@ -286,23 +333,30 @@ class VoronezhNewsBot:
                     ),
                     reverse=True,
                 )
-                to_publish = [fallback_pool[0]]
-                report.low_importance_skipped = max(0, report.low_importance_skipped - 1)
-                logger.info(
-                    "Важных новостей нет — выбран 1 запасной материал: %s (score=%+d)",
-                    fallback_pool[0].title,
-                    fallback_pool[0].importance_score,
-                )
+                if not to_publish:
+                    to_publish = [fallback_pool[0]]
+                    report.low_importance_skipped = max(0, report.low_importance_skipped - 1)
+                    logger.info(
+                        "Важных новостей нет — выбран 1 запасной материал: %s (score=%+d)",
+                        fallback_pool[0].title,
+                        fallback_pool[0].importance_score,
+                    )
+                    backup_queue.extend((fb, True) for fb in fallback_pool[1:])
+                elif already_initialized:
+                    backup_queue.extend((fb, True) for fb in fallback_pool)
 
         # Публикуем выбранные новости в хронологическом порядке (от старых к новым)
-        publish_ordered = sorted(
+        publish_queue = sorted(
             to_publish,
             key=lambda item: item.published_at or epoch,
         )
-        for idx, item in enumerate(publish_ordered):
+        posted_or_attempted = 0
+        while publish_queue:
             if stop_event is not None and stop_event.is_set():
                 break
 
+            item = publish_queue.pop(0)
+            had_body = bool(item.summary.strip() or item.full_text.strip())
             if hasattr(self.fetcher, "enrich_summary") and (
                 not item.summary.strip()
                 or (
@@ -311,12 +365,37 @@ class VoronezhNewsBot:
                 )
             ):
                 self.fetcher.enrich_summary(item)
+
+            has_new_body = (not had_body and bool(item.summary.strip() or item.full_text.strip()))
+            if (has_new_body or posted_or_attempted > 0) and _matches_recent_posted(
+                item,
+                recent_posted,
+                self.settings.dedup_similarity_threshold,
+            ):
+                report.duplicates_skipped += 1
+                if not dry_run:
+                    self.storage.record_item(item, posted=False)
+                logger.info("Пропущен дубль после загрузки текста: %s", item.title)
+                if backup_queue:
+                    next_item, is_fb = backup_queue.pop(0)
+                    if is_fb:
+                        report.low_importance_skipped = max(0, report.low_importance_skipped - 1)
+                    publish_queue.append(next_item)
+                continue
+
             item.is_urgent = is_urgent_news(item.title, item.summary)
 
             if dry_run:
                 report.posted += 1
+                posted_or_attempted += 1
                 report.posted_titles.append(item.title)
                 report.posted_items.append(item)
+                recent_posted.append({
+                    "title": item.title,
+                    "summary": (item.summary or item.full_text or "").strip()[:600],
+                    "published_at": item.published_at.isoformat() if item.published_at else None,
+                    "created_at": now.isoformat(),
+                })
                 continue
 
             if self.telegram is None:
@@ -339,7 +418,14 @@ class VoronezhNewsBot:
                     card_factory=card_factory,
                 )
                 self.storage.record_item(item, posted=True, telegram_message_id=msg_id)
+                recent_posted.append({
+                    "title": item.title,
+                    "summary": (item.summary or item.full_text or "").strip()[:600],
+                    "published_at": item.published_at.isoformat() if item.published_at else None,
+                    "created_at": now.isoformat(),
+                })
                 report.posted += 1
+                posted_or_attempted += 1
                 report.posted_titles.append(item.title)
                 report.posted_items.append(item)
                 logger.info("Опубликовано [%s]: %s (msg_id=%s)", item.source_name, item.title, msg_id)
@@ -377,7 +463,7 @@ class VoronezhNewsBot:
                     # Критическая ошибка прав/токена — не тратим остальные новости в этом цикле
                     break
 
-            if idx + 1 < len(publish_ordered) and self.settings.post_delay_seconds > 0:
+            if publish_queue and self.settings.post_delay_seconds > 0:
                 if stop_event is not None:
                     stop_event.wait(self.settings.post_delay_seconds)
                 else:

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .storage import NewsStorage
-from .text_utils import _fold_yo, score_news_importance, titles_are_similar, truncate_text
+from .text_utils import _fold_yo, items_are_similar, score_news_importance, truncate_text
 
 logger = logging.getLogger(__name__)
 
@@ -184,23 +184,27 @@ def select_evening_digest_items(
     if len(rows) < min_items:
         return []
 
-    scored: list[tuple[int, str]] = []
+    scored: list[tuple[int, str, str]] = []
     for row in rows:
         title = str(row["title"]).strip()
+        summary = str(row.get("summary") or "").strip()
         if not title:
             continue
-        if any(titles_are_similar(title, existing, 0.62) for _, existing in scored):
+        if any(
+            items_are_similar(title, summary, ex_title, ex_summary, threshold=0.62)
+            for _, ex_title, ex_summary in scored
+        ):
             continue
         db_score = int(row.get("importance_score") or 0)
         if db_score == 0:
-            db_score, _ = score_news_importance(title)
-        scored.append((db_score, title))
+            db_score, _ = score_news_importance(title, summary)
+        scored.append((db_score, title, summary))
 
     if len(scored) < min_items:
         return []
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    return [title for _, title in scored[:max_items]]
+    return [title for _, title, _ in scored[:max_items]]
 
 
 def format_evening_digest(

@@ -11,7 +11,6 @@ from functools import partial
 from zoneinfo import ZoneInfo
 
 from .card_renderer import (
-    render_evening_digest_card,
     render_holiday_card,
     render_morning_weather_card,
     render_news_card,
@@ -522,26 +521,16 @@ class VoronezhNewsBot:
         date_label = _format_ru_date(local_dt)
 
         titles = select_evening_digest_items(self.storage)
-        text = format_evening_digest(titles, date_label=date_label)
+        text = format_evening_digest(titles, date_label=date_label, max_length=3500)
         if not text:
             return None
         if dry_run:
             return text
-        card_bytes = (
-            render_evening_digest_card(titles, date_label)
-            if self.settings.enable_branded_cards
-            else None
-        )
-        self._send_telegram_rubric(text, photo_bytes=card_bytes, filename="evening_digest.jpg")
+        self._send_telegram_rubric(text)
         today_str, _ = local_today_str(self.settings.timezone, utc_now)
         self.storage.set_state("last_evening_digest_date", today_str)
         logger.info("Опубликован вечерний дайджест Воронежа (%s)", today_str)
-        self._post_rubric_to_vk(
-            text,
-            "Вечерний дайджест",
-            photo_bytes=card_bytes,
-            filename="evening_digest.jpg",
-        )
+        self._post_rubric_to_vk(text, "Вечерний дайджест")
         return text
 
     def send_holiday_post(

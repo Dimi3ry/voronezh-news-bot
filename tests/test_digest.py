@@ -137,10 +137,12 @@ class DigestTests(unittest.TestCase):
             _EmptyFetcher(),
             tg,
         )
+        # Отправка вечернего дайджеста через бота публикуется текстом без картинки
         evening_utc = datetime(2026, 11, 28, 18, 15, tzinfo=timezone.utc)  # 21:15 МСК
         bot.maybe_send_scheduled_rubrics(now_utc=evening_utc)
-        self.assertEqual(len(tg.photos), 1)
-        self.assertEqual(tg.photos[0][2], "evening_digest.jpg")
+        self.assertEqual(len(tg.photos), 0)
+        self.assertEqual(len(tg.sent), 1)
+        self.assertIn("Воронеж. Главное за день", tg.sent[0][1])
 
     def test_windows_and_once_per_day_guard(self) -> None:
         self.assertTrue(is_morning_brief_window(time(7, 30)))

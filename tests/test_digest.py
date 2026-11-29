@@ -285,6 +285,13 @@ class DigestTests(unittest.TestCase):
         assert d_bytes is not None
         with Image.open(io.BytesIO(d_bytes)) as im3:
             self.assertEqual(im3.size, (1200, 675))
+            # Светлая основа #F5F3F2 в основной области и бордовая шапка #6B0F1A
+            body_px = im3.getpixel((600, 600))
+            self.assertGreater(body_px[0], 230)
+            self.assertGreater(body_px[1], 230)
+            head_px = im3.getpixel((20, 20))
+            self.assertGreater(head_px[0], 70)
+            self.assertLess(head_px[1], 30)
 
         news_bytes = render_news_card(
             NewsItem(
@@ -303,6 +310,11 @@ class DigestTests(unittest.TestCase):
         assert news_bytes is not None
         with Image.open(io.BytesIO(news_bytes)) as im4:
             self.assertEqual(im4.size, (1200, 675))
+            # Фирменный бордовый фон #6B0F1A (красный канал преобладает над синим и зелёным)
+            bg_px = im4.getpixel((600, 340))
+            self.assertGreater(bg_px[0], 85)
+            self.assertLess(bg_px[1], 35)
+            self.assertGreater(bg_px[0], bg_px[2] + 50)
 
 
 if __name__ == "__main__":

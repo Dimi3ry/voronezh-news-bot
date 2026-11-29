@@ -1,4 +1,4 @@
-"""Генерация брендированных изображений-карточек для утренней сводки, дайджеста и праздников."""
+"""Генерация брендированных изображений-карточек в стиле «Пульс Воронеж» (Urban Editorial)."""
 
 from __future__ import annotations
 
@@ -15,32 +15,46 @@ from .text_utils import clean_media_boilerplate, pick_news_topic_label
 logger = logging.getLogger(__name__)
 
 _FONT_BOLD_CANDIDATES: tuple[str, ...] = (
+    r"C:\Windows\Fonts\Montserrat-Bold.ttf",
+    r"C:\Windows\Fonts\Inter-Bold.ttf",
     r"C:\Windows\Fonts\segoeuib.ttf",
     r"C:\Windows\Fonts\arialbd.ttf",
     r"C:\Windows\Fonts\calibrib.ttf",
+    "/usr/share/fonts/truetype/montserrat/Montserrat-Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
 )
 
 _FONT_REG_CANDIDATES: tuple[str, ...] = (
+    r"C:\Windows\Fonts\GolosText-Regular.ttf",
+    r"C:\Windows\Fonts\Inter-Regular.ttf",
     r"C:\Windows\Fonts\segoeui.ttf",
     r"C:\Windows\Fonts\arial.ttf",
     r"C:\Windows\Fonts\calibri.ttf",
+    "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
 )
 
-_BG_TOP = (12, 22, 40)
-_BG_BOTTOM = (20, 36, 62)
-_CORAL = (255, 108, 71)
-_CORAL_LIGHT = (255, 148, 92)
-_GOLD = (255, 206, 108)
-_TEAL = (44, 127, 132)
-_WHITE = (245, 248, 255)
-_MUTED = (182, 198, 220)
-_NAVY_DARK = (11, 20, 36)
+# Официальная палитра городского медиабренда «Пульс Воронеж» (Urban Editorial)
+_BURGUNDY = (107, 15, 26)        # #6B0F1A — основной фирменный цвет
+_BURGUNDY_DEEP = (82, 10, 18)    # #520A12 — мягкое затемнение по краям
+_GRAPHITE = (31, 31, 31)         # #1F1F1F — тёмная основа и графит
+_PAPER = (245, 243, 242)         # #F5F3F2 — тёплая бумага (светлые карточки)
+_WHITE = (255, 255, 255)         # #FFFFFF — чистый белый текст
+_INK = (26, 26, 26)              # #1A1A1A — почти чёрный текст на светлом
+_GRAY_MUTED = (140, 140, 140)    # #8C8C8C — вторичный серый текст на светлом
+_ROSE_MUTED = (224, 206, 208)    # #E0CED0 — читаемый вторичный текст на бордовом
+_CRIMSON = (217, 38, 56)         # #D92638 — акцент «СРОЧНО» / «ДТП» / «ВАЖНО»
+_AMBER = (229, 154, 0)           # #E59A00 — акцент «Предупреждение» (погода, дороги, ЖКХ)
+_GRID_COLOR = (68, 12, 19)       # Сдержанная графитово-бордовая сетка карты на краях
+_CARD_BORDER = (224, 219, 217)   # Деликатная граница светлых карточек
+_PULSE_ECHO = (88, 13, 22)       # Едва заметная фоновая линия сигнала пульса
+
+_URGENT_TOPICS = frozenset({"происшествия", "дтп"})
+_WARNING_TOPICS = frozenset({"погода", "дороги", "транспорт", "жкх"})
 
 
 def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -77,7 +91,6 @@ def _wrap_text(
             idx += 1
         else:
             if len(lines) >= max_lines - 1:
-                # Дозаполняем последнюю строку и ставим многоточие, если текст не влез целиком
                 trimmed = current
                 while trimmed:
                     t_box = draw.textbbox((0, 0), f"{trimmed}…", font=font)
@@ -93,180 +106,6 @@ def _wrap_text(
     if current and len(lines) < max_lines:
         lines.append(current)
     return lines
-
-
-def _create_brand_canvas(width: int = 1200, height: int = 675) -> tuple[Image.Image, ImageDraw.ImageDraw]:
-    img = Image.new("RGB", (width, height), _BG_TOP)
-    draw = ImageDraw.Draw(img)
-
-    # Плавный тёмно-синий градиент фона
-    for y in range(height):
-        t = y / max(1, height - 1)
-        r = round(_BG_TOP[0] + (_BG_BOTTOM[0] - _BG_TOP[0]) * t)
-        g = round(_BG_TOP[1] + (_BG_BOTTOM[1] - _BG_TOP[1]) * t)
-        b = round(_BG_TOP[2] + (_BG_BOTTOM[2] - _BG_TOP[2]) * t)
-        draw.line([(0, y), (width, y)], fill=(r, g, b))
-
-    # Мягкий декоративный горизонт и волны внизу в фирменных цветах
-    draw.ellipse([780, -140, 1340, 420], fill=(38, 42, 68))
-    draw.ellipse([835, -85, 1285, 365], fill=(64, 48, 72))
-    draw.rectangle([0, height - 42, width, height], fill=(22, 62, 74))
-    draw.rectangle([0, height - 18, width, height], fill=_TEAL)
-    return img, draw
-
-
-def _draw_brand_header(draw: ImageDraw.ImageDraw, date_label: str) -> None:
-    font_brand = _load_font(26, bold=True)
-    font_sub = _load_font(24, bold=False)
-
-    # Левая плашка "ВОРОНЕЖ." + коралловая капсула "ГЛАВНОЕ"
-    x = 72
-    y = 58
-    draw.text((x, y), "ВОРОНЕЖ.", font=font_brand, fill=_WHITE)
-    vrn_box = draw.textbbox((x, y), "ВОРОНЕЖ.", font=font_brand)
-    pill_x1 = vrn_box[2] + 14
-    pill_text = "ГЛАВНОЕ"
-    pill_box = draw.textbbox((0, 0), pill_text, font=font_brand)
-    pw = (pill_box[2] - pill_box[0]) + 32
-    ph = 44
-    draw.rounded_rectangle([pill_x1, y - 5, pill_x1 + pw, y - 5 + ph], radius=22, fill=_CORAL)
-    draw.text((pill_x1 + 16, y), pill_text, font=font_brand, fill=_NAVY_DARK)
-
-    if date_label:
-        d_box = draw.textbbox((0, 0), date_label, font=font_sub)
-        dw = d_box[2] - d_box[0]
-        draw.text((1128 - dw, y + 2), date_label, font=font_sub, fill=_MUTED)
-
-
-def _draw_weather_glyph(draw: ImageDraw.ImageDraw, code: int, cx: int, cy: int) -> None:
-    """Рисует лаконичную векторную иконку погоды примитивами Pillow."""
-    # Солнце / тёплый диск для ясной или малооблачной погоды
-    if code in {0, 1, 2}:
-        sun_cx, sun_cy = (cx - 18, cy - 16) if code in {1, 2} else (cx, cy)
-        draw.ellipse([sun_cx - 46, sun_cy - 46, sun_cx + 46, sun_cy + 46], fill=_CORAL_LIGHT)
-        draw.ellipse([sun_cx - 32, sun_cy - 32, sun_cx + 32, sun_cy + 32], fill=_GOLD)
-
-    if code == 0:
-        return
-
-    # Облако
-    cloud_fill = (218, 228, 244) if code not in {95, 96, 99} else (142, 156, 180)
-    draw.ellipse([cx - 64, cy - 12, cx - 8, cy + 44], fill=cloud_fill)
-    draw.ellipse([cx - 34, cy - 36, cx + 34, cy + 32], fill=cloud_fill)
-    draw.ellipse([cx + 10, cy - 10, cx + 64, cy + 44], fill=cloud_fill)
-    draw.rectangle([cx - 36, cy + 8, cx + 38, cy + 44], fill=cloud_fill)
-
-    # Дождь
-    if code in {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}:
-        for dx in (-32, 0, 32):
-            draw.line([(cx + dx, cy + 54), (cx + dx - 10, cy + 80)], fill=(102, 198, 240), width=6)
-    # Снег
-    elif code in {71, 73, 75, 77, 85, 86}:
-        for dx in (-32, 0, 32):
-            draw.ellipse([cx + dx - 6, cy + 58, cx + dx + 6, cy + 70], fill=_WHITE)
-    # Гроза
-    elif code in {95, 96, 99}:
-        draw.polygon([(cx + 4, cy + 48), (cx - 14, cy + 74), (cx + 2, cy + 74), (cx - 10, cy + 98)], fill=_GOLD)
-
-
-def _fmt_t(value: int) -> str:
-    return f"+{value}°" if value > 0 else f"{value}°"
-
-
-def render_morning_weather_card(weather: WeatherSummary, date_label: str = "") -> bytes | None:
-    """Рендерит фирменную карточку погоды в Воронеже (1200x675 JPEG)."""
-    try:
-        img, draw = _create_brand_canvas()
-        _draw_brand_header(draw, date_label)
-
-        font_title = _load_font(42, bold=True)
-        font_temp = _load_font(126, bold=True)
-        font_label = _load_font(34, bold=True)
-        font_stat = _load_font(26, bold=False)
-
-        draw.text((72, 140), "Доброе утро, Воронеж!", font=font_title, fill=_WHITE)
-        draw.line([(72, 202), (240, 202)], fill=_CORAL, width=4)
-
-        _, label = weather.emoji_and_label
-        draw.text((72, 224), _fmt_t(weather.temp_now), font=font_temp, fill=_CORAL_LIGHT)
-        draw.text((76, 382), label, font=font_label, fill=_WHITE)
-
-        _draw_weather_glyph(draw, weather.weather_code, 980, 290)
-
-        # Карточки показателей внизу
-        stats = [
-            f"Днём: {_fmt_t(weather.temp_min)} ... {_fmt_t(weather.temp_max)}",
-            f"Ощущается: {_fmt_t(weather.feels_like)}",
-            f"Ветер: до {weather.wind_max_ms} м/с • Осадки: {weather.precip_prob}%",
-        ]
-        y_box = 472
-        x_box = 72
-        for text in stats:
-            t_box = draw.textbbox((0, 0), text, font=font_stat)
-            bw = (t_box[2] - t_box[0]) + 38
-            draw.rounded_rectangle([x_box, y_box, x_box + bw, y_box + 56], radius=16, fill=(24, 44, 74))
-            draw.text((x_box + 19, y_box + 13), text, font=font_stat, fill=_WHITE)
-            x_box += bw + 18
-
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=92, optimize=True)
-        return buf.getvalue()
-    except Exception as exc:
-        logger.warning("Не удалось сгенерировать карточку погоды: %s", exc)
-        return None
-
-
-def render_holiday_card(holiday: HolidayInfo, date_label: str = "") -> bytes | None:
-    """Рендерит праздничную открытку канала «Воронеж. Главное» (1200x675 JPEG)."""
-    try:
-        img, draw = _create_brand_canvas()
-        _draw_brand_header(draw, date_label)
-
-        # Декоративные звёзды/блики для праздничного настроения
-        for sx, sy, r in ((170, 175, 5), (260, 145, 3), (960, 165, 6), (1050, 240, 4), (910, 420, 5), (150, 470, 4)):
-            draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_GOLD)
-
-        font_badge = _load_font(26, bold=True)
-        font_title = _load_font(62, bold=True)
-        font_sub = _load_font(30, bold=False)
-
-        badge_text = "ПРАЗДНИЧНЫЙ ДЕНЬ"
-        b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
-        bw = (b_box[2] - b_box[0]) + 40
-        bx = (1200 - bw) // 2
-        draw.rounded_rectangle([bx, 184, bx + bw, 232], radius=24, fill=(32, 56, 90))
-        draw.text((bx + 20, 193), badge_text, font=font_badge, fill=_GOLD)
-
-        lines = _wrap_text(draw, holiday.name, font_title, max_width=1020, max_lines=3)
-        y = 268 if len(lines) <= 2 else 248
-        for line in lines:
-            l_box = draw.textbbox((0, 0), line, font=font_title)
-            lw = l_box[2] - l_box[0]
-            draw.text(((1200 - lw) // 2, y), line, font=font_title, fill=_WHITE)
-            y += 76
-
-        draw.line([(460, y + 14), (740, y + 14)], fill=_CORAL, width=5)
-        sub_text = "С праздником, Воронеж!"
-        s_box = draw.textbbox((0, 0), sub_text, font=font_sub)
-        sw = s_box[2] - s_box[0]
-        draw.text(((1200 - sw) // 2, y + 36), sub_text, font=font_sub, fill=_MUTED)
-
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=92, optimize=True)
-        return buf.getvalue()
-    except Exception as exc:
-        logger.warning("Не удалось сгенерировать праздничную карточку: %s", exc)
-        return None
-
-
-def _draw_evening_moon_glyph(draw: ImageDraw.ImageDraw, cx: int, cy: int) -> None:
-    """Рисует декоративный полумесяц со звёздами для вечерней карточки дайджеста."""
-    # Полумесяц (вырез в цвет внутреннего декоративного круга канвы)
-    draw.ellipse([cx - 42, cy - 42, cx + 42, cy + 42], fill=_GOLD)
-    draw.ellipse([cx - 18, cy - 52, cx + 60, cy + 26], fill=(64, 48, 72))
-    # Небольшие вечерние звёзды рядом
-    for sx, sy, r in ((cx - 62, cy - 32, 4), (cx - 50, cy + 34, 3), (cx + 42, cy + 36, 5), (cx - 10, cy - 62, 3)):
-        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_CORAL_LIGHT)
 
 
 def _truncate_line_to_width(
@@ -291,56 +130,295 @@ def _truncate_line_to_width(
     return f"{acc.rstrip(' ,;:-')}…"
 
 
+def _draw_pulse_glyph(
+    draw: ImageDraw.ImageDraw,
+    x: int,
+    y: int,
+    *,
+    width: int = 58,
+    height: int = 34,
+    color: tuple[int, int, int] = _WHITE,
+    stroke: int = 4,
+) -> None:
+    """Рисует лаконичный логотип-сигнал канала «Пульс Воронеж»."""
+    mid_y = y + height // 2
+    pts = [
+        (x, mid_y),
+        (x + round(width * 0.22), mid_y),
+        (x + round(width * 0.31), mid_y - round(height * 0.28)),
+        (x + round(width * 0.40), mid_y + round(height * 0.22)),
+        (x + round(width * 0.51), mid_y - round(height * 0.52)),
+        (x + round(width * 0.62), mid_y + round(height * 0.48)),
+        (x + round(width * 0.72), mid_y - round(height * 0.30)),
+        (x + round(width * 0.80), mid_y),
+        (x + width, mid_y),
+    ]
+    draw.line(pts, fill=color, width=stroke, joint="curve")
+    r = max(1, stroke // 2)
+    for px, py in (pts[0], pts[-1]):
+        draw.ellipse([px - r, py - r, px + r, py + r], fill=color)
+
+
+def _draw_city_grid_backdrop(draw: ImageDraw.ImageDraw, width: int, height: int) -> None:
+    """Рисует едва заметную геометрическую сетку улиц и фоновую линию пульса по краям."""
+    # Левый квартал-сетка (оставляет центр свободным для текста)
+    left_lines = (
+        [(0, 95), (245, 55)],
+        [(0, 215), (295, 165)],
+        [(0, 355), (250, 325)],
+        [(0, 495), (315, 455)],
+        [(0, 595), (225, 565)],
+        [(65, 0), (145, height)],
+        [(165, 0), (235, height)],
+        [(235, 110), (315, 505)],
+    )
+    # Правый квартал-сетка
+    right_lines = (
+        [(945, 65), (width, 115)],
+        [(895, 190), (width, 235)],
+        [(935, 340), (width, 375)],
+        [(875, 470), (width, 520)],
+        [(960, 575), (width, 615)],
+        [(970, 0), (895, height)],
+        [(1085, 0), (1020, height)],
+        [(1155, 0), (1120, height)],
+    )
+    for seg in left_lines + right_lines:
+        draw.line(seg, fill=_GRID_COLOR, width=2)
+
+    # Тонкая фоновая линия пульса вдоль середины, не мешающая тексту
+    echo_y = height // 2 + 24
+    draw.line([(0, echo_y), (170, echo_y)], fill=_PULSE_ECHO, width=2)
+    _draw_pulse_glyph(draw, 1020, echo_y - 26, width=110, height=52, color=_PULSE_ECHO, stroke=3)
+    draw.line([(1130, echo_y), (width, echo_y)], fill=_PULSE_ECHO, width=2)
+
+
+def _create_burgundy_canvas(width: int = 1200, height: int = 675) -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    img = Image.new("RGB", (width, height), _BURGUNDY)
+    draw = ImageDraw.Draw(img)
+
+    # Лёгкая глубина по вертикали: чистый #6B0F1A в центре, мягкое затемнение к верхнему и нижнему краю
+    for y in range(height):
+        edge = abs((y / max(1, height - 1)) - 0.5) * 2.0
+        blend = (edge ** 1.8) * 0.55
+        r = round(_BURGUNDY[0] + (_BURGUNDY_DEEP[0] - _BURGUNDY[0]) * blend)
+        g = round(_BURGUNDY[1] + (_BURGUNDY_DEEP[1] - _BURGUNDY[1]) * blend)
+        b = round(_BURGUNDY[2] + (_BURGUNDY_DEEP[2] - _BURGUNDY[2]) * blend)
+        draw.line([(0, y), (width, y)], fill=(r, g, b))
+
+    _draw_city_grid_backdrop(draw, width, height)
+    # Строгая графитовая кромка снизу (#1F1F1F)
+    draw.rectangle([0, height - 10, width, height], fill=_GRAPHITE)
+    return img, draw
+
+
+def _draw_brand_header(draw: ImageDraw.ImageDraw, date_label: str, *, dark_bg: bool = True) -> None:
+    font_brand = _load_font(25, bold=True)
+    font_date = _load_font(22, bold=False)
+
+    x = 72
+    y = 54
+    _draw_pulse_glyph(draw, x, y - 2, width=56, height=28, color=_WHITE, stroke=3)
+    draw.text((x + 70, y - 1), "ПУЛЬС ВОРОНЕЖ", font=font_brand, fill=_WHITE)
+
+    if date_label:
+        d_color = _ROSE_MUTED if dark_bg else _WHITE
+        d_box = draw.textbbox((0, 0), date_label, font=font_date)
+        dw = d_box[2] - d_box[0]
+        draw.text((1128 - dw, y + 1), date_label, font=font_date, fill=d_color)
+
+
+def _draw_burgundy_footer(draw: ImageDraw.ImageDraw, left_label: str = "ПУЛЬС ВРН") -> None:
+    font_foot = _load_font(21, bold=True)
+    font_sub = _load_font(21, bold=False)
+
+    draw.line([(72, 600), (1128, 600)], fill=(154, 62, 74), width=2)
+    draw.text((72, 616), left_label, font=font_foot, fill=_WHITE)
+    tag_text = "Главное о жизни города"
+    t_box = draw.textbbox((0, 0), tag_text, font=font_sub)
+    tw = t_box[2] - t_box[0]
+    draw.text((1128 - tw, 616), tag_text, font=font_sub, fill=_ROSE_MUTED)
+
+
+def _draw_weather_glyph(draw: ImageDraw.ImageDraw, code: int, cx: int, cy: int) -> None:
+    """Рисует лаконичную векторную иконку погоды в палитре «Пульс Воронеж»."""
+    if code in {0, 1, 2}:
+        sun_cx, sun_cy = (cx - 18, cy - 16) if code in {1, 2} else (cx, cy)
+        draw.ellipse([sun_cx - 44, sun_cy - 44, sun_cx + 44, sun_cy + 44], fill=_AMBER)
+        draw.ellipse([sun_cx - 28, sun_cy - 28, sun_cx + 28, sun_cy + 28], fill=(255, 202, 72))
+
+    if code == 0:
+        return
+
+    cloud_fill = _PAPER if code not in {95, 96, 99} else _GRAY_MUTED
+    draw.ellipse([cx - 64, cy - 12, cx - 8, cy + 44], fill=cloud_fill)
+    draw.ellipse([cx - 34, cy - 36, cx + 34, cy + 32], fill=cloud_fill)
+    draw.ellipse([cx + 10, cy - 10, cx + 64, cy + 44], fill=cloud_fill)
+    draw.rectangle([cx - 36, cy + 8, cx + 38, cy + 44], fill=cloud_fill)
+
+    if code in {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}:
+        for dx in (-32, 0, 32):
+            draw.line([(cx + dx, cy + 54), (cx + dx - 10, cy + 80)], fill=_ROSE_MUTED, width=6)
+    elif code in {71, 73, 75, 77, 85, 86}:
+        for dx in (-32, 0, 32):
+            draw.ellipse([cx + dx - 6, cy + 58, cx + dx + 6, cy + 70], fill=_WHITE)
+    elif code in {95, 96, 99}:
+        draw.polygon([(cx + 4, cy + 48), (cx - 14, cy + 74), (cx + 2, cy + 74), (cx - 10, cy + 98)], fill=_AMBER)
+
+
+def _fmt_t(value: int) -> str:
+    return f"+{value}°" if value > 0 else f"{value}°"
+
+
+def render_morning_weather_card(weather: WeatherSummary, date_label: str = "") -> bytes | None:
+    """Рендерит утреннюю карточку погоды Воронежа (1200x675 JPEG)."""
+    try:
+        img, draw = _create_burgundy_canvas()
+        _draw_brand_header(draw, date_label)
+
+        font_badge = _load_font(22, bold=True)
+        font_title = _load_font(42, bold=True)
+        font_temp = _load_font(124, bold=True)
+        font_label = _load_font(34, bold=True)
+        font_stat = _load_font(25, bold=False)
+
+        badge_text = "ПОГОДА"
+        b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
+        bw = (b_box[2] - b_box[0]) + 34
+        draw.rounded_rectangle([72, 122, 72 + bw, 162], radius=8, fill=_AMBER)
+        draw.text((89, 129), badge_text, font=font_badge, fill=_INK)
+
+        draw.text((72, 178), "Доброе утро, Воронеж!", font=font_title, fill=_WHITE)
+
+        _, label = weather.emoji_and_label
+        draw.text((72, 238), _fmt_t(weather.temp_now), font=font_temp, fill=_WHITE)
+        draw.text((76, 386), label, font=font_label, fill=_ROSE_MUTED)
+
+        _draw_weather_glyph(draw, weather.weather_code, 980, 290)
+
+        stats = [
+            f"Днём: {_fmt_t(weather.temp_min)} ... {_fmt_t(weather.temp_max)}",
+            f"Ощущается: {_fmt_t(weather.feels_like)}",
+            f"Ветер: до {weather.wind_max_ms} м/с • Осадки: {weather.precip_prob}%",
+        ]
+        y_box = 472
+        x_box = 72
+        for text in stats:
+            t_box = draw.textbbox((0, 0), text, font=font_stat)
+            sbw = (t_box[2] - t_box[0]) + 36
+            draw.rounded_rectangle([x_box, y_box, x_box + sbw, y_box + 54], radius=12, fill=_GRAPHITE)
+            draw.text((x_box + 18, y_box + 13), text, font=font_stat, fill=_WHITE)
+            x_box += sbw + 16
+
+        _draw_burgundy_footer(draw)
+
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.warning("Не удалось сгенерировать карточку погоды: %s", exc)
+        return None
+
+
+def render_holiday_card(holiday: HolidayInfo, date_label: str = "") -> bytes | None:
+    """Рендерит праздничную открытку канала «Пульс Воронеж» (1200x675 JPEG)."""
+    try:
+        img, draw = _create_burgundy_canvas()
+        _draw_brand_header(draw, date_label)
+
+        for sx, sy, r in ((185, 170, 4), (275, 145, 3), (955, 165, 5), (1040, 235, 3), (920, 440, 4)):
+            draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_AMBER)
+
+        font_badge = _load_font(23, bold=True)
+        font_title = _load_font(60, bold=True)
+        font_sub = _load_font(28, bold=False)
+
+        badge_text = "ПРАЗДНИЧНЫЙ ДЕНЬ"
+        b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
+        bw = (b_box[2] - b_box[0]) + 40
+        bx = (1200 - bw) // 2
+        draw.rounded_rectangle([bx, 172, bx + bw, 218], radius=8, fill=_GRAPHITE)
+        draw.text((bx + 20, 182), badge_text, font=font_badge, fill=_AMBER)
+
+        lines = _wrap_text(draw, holiday.name, font_title, max_width=1020, max_lines=3)
+        y = 258 if len(lines) <= 2 else 238
+        for line in lines:
+            l_box = draw.textbbox((0, 0), line, font=font_title)
+            lw = l_box[2] - l_box[0]
+            draw.text(((1200 - lw) // 2, y), line, font=font_title, fill=_WHITE)
+            y += 74
+
+        draw.line([(480, y + 18), (720, y + 18)], fill=_AMBER, width=4)
+        sub_text = "С праздником, Воронеж!"
+        s_box = draw.textbbox((0, 0), sub_text, font=font_sub)
+        sw = s_box[2] - s_box[0]
+        draw.text(((1200 - sw) // 2, y + 38), sub_text, font=font_sub, fill=_ROSE_MUTED)
+
+        _draw_burgundy_footer(draw)
+
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
+    except Exception as exc:
+        logger.warning("Не удалось сгенерировать праздничную карточку: %s", exc)
+        return None
+
+
 def render_evening_digest_card(
     titles: list[str],
     date_label: str = "",
 ) -> bytes | None:
-    """Рендерит фирменную карточку вечернего дайджеста «Главное за день» (1200x675 JPEG)."""
+    """Рендерит светлую карточку дайджеста «Итоги дня» по Макету В (#F5F3F2 + шапка #6B0F1A)."""
     if not titles:
         return None
     try:
-        img, draw = _create_brand_canvas()
-        _draw_brand_header(draw, date_label)
-        _draw_evening_moon_glyph(draw, 1025, 192)
+        width, height = 1200, 675
+        img = Image.new("RGB", (width, height), _PAPER)
+        draw = ImageDraw.Draw(img)
 
-        font_badge = _load_font(22, bold=True)
-        font_title = _load_font(54, bold=True)
+        # Бордовая шапка-полоса сверху (#6B0F1A)
+        draw.rectangle([0, 0, width, 152], fill=_BURGUNDY)
+        draw.rectangle([0, 152, width, 158], fill=_GRAPHITE)
+        _draw_brand_header(draw, date_label, dark_bg=False)
+
+        font_title = _load_font(40, bold=True)
         font_num = _load_font(24, bold=True)
         font_item = _load_font(25, bold=False)
+        font_foot = _load_font(20, bold=False)
 
-        badge_text = "ИТОГИ ДНЯ"
-        b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
-        bw = (b_box[2] - b_box[0]) + 34
-        draw.rounded_rectangle([72, 134, 72 + bw, 174], radius=20, fill=(32, 56, 90))
-        draw.text((89, 141), badge_text, font=font_badge, fill=_GOLD)
-
-        draw.text((72, 188), "Главное за день", font=font_title, fill=_WHITE)
-        draw.line([(72, 268), (260, 268)], fill=_CORAL, width=5)
+        draw.text((72, 96), "ИТОГИ ДНЯ · ВОРОНЕЖ", font=font_title, fill=_WHITE)
 
         preview_titles = titles[:3]
-        y = 300
+        y = 196
         card_left = 72
         card_right = 1128
         for idx, raw_title in enumerate(preview_titles, start=1):
             draw.rounded_rectangle(
-                [card_left, y, card_right, y + 84],
-                radius=18,
-                fill=(22, 40, 68),
+                [card_left, y, card_right, y + 106],
+                radius=14,
+                fill=_WHITE,
+                outline=_CARD_BORDER,
+                width=2,
             )
-            # Коралловый бейдж с номером 01 / 02 / 03
             draw.rounded_rectangle(
-                [card_left + 18, y + 20, card_left + 72, y + 64],
-                radius=12,
-                fill=_CORAL,
+                [card_left + 20, y + 27, card_left + 76, y + 79],
+                radius=10,
+                fill=_BURGUNDY,
             )
             num_label = f"0{idx}"
             n_box = draw.textbbox((0, 0), num_label, font=font_num)
             nw = n_box[2] - n_box[0]
-            draw.text((card_left + 45 - nw // 2, y + 27), num_label, font=font_num, fill=_NAVY_DARK)
+            draw.text((card_left + 48 - nw // 2, y + 38), num_label, font=font_num, fill=_WHITE)
 
-            fitted = _truncate_line_to_width(draw, raw_title, font_item, max_width=940)
-            draw.text((card_left + 92, y + 26), fitted, font=font_item, fill=_WHITE)
-            y += 102
+            item_lines = _wrap_text(draw, raw_title, font_item, max_width=930, max_lines=2)
+            text_y = y + (38 if len(item_lines) == 1 else 21)
+            for line in item_lines:
+                draw.text((card_left + 98, text_y), line, font=font_item, fill=_INK)
+                text_y += 33
+            y += 128
+
+        draw.text((72, 620), "Пульс Воронеж · Главное за день", font=font_foot, fill=_GRAY_MUTED)
+        draw.rectangle([0, height - 10, width, height], fill=_BURGUNDY)
 
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92, optimize=True)
@@ -350,44 +428,56 @@ def render_evening_digest_card(
         return None
 
 
+def _badge_style_for_item(item: NewsItem, topic_label: str) -> tuple[str, tuple[int, int, int], tuple[int, int, int]]:
+    topic_key = topic_label.casefold()
+    if item.is_urgent:
+        return "СРОЧНО", _CRIMSON, _WHITE
+    if topic_key in _URGENT_TOPICS:
+        return topic_label.upper(), _CRIMSON, _WHITE
+    if topic_key in _WARNING_TOPICS:
+        return topic_label.upper(), _AMBER, _INK
+    return topic_label.upper(), _GRAPHITE, _WHITE
+
+
 def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
-    """Рендерит фирменную новостную карточку (1200x675 JPEG) для постов без фото."""
+    """Рендерит бордовую карточку-факт по Макету Б (1200x675 JPEG) для постов без фото."""
     try:
-        img, draw = _create_brand_canvas()
+        img, draw = _create_burgundy_canvas()
         _draw_brand_header(draw, date_label)
 
         font_badge = _load_font(22, bold=True)
         font_title = _load_font(46, bold=True)
         font_sub = _load_font(26, bold=False)
 
-        if item.is_urgent:
-            badge_text = "СРОЧНО"
-            badge_bg = _CORAL
-            badge_fg = _NAVY_DARK
-        else:
-            topic = pick_news_topic_label(item.categories, item.title, item.summary)
-            badge_text = topic.upper()
-            badge_bg = (32, 56, 90)
-            badge_fg = _GOLD
+        topic = pick_news_topic_label(item.categories, item.title, item.summary)
+        badge_text, badge_bg, badge_fg = _badge_style_for_item(item, topic)
 
         b_box = draw.textbbox((0, 0), badge_text, font=font_badge)
         bw = (b_box[2] - b_box[0]) + 36
-        draw.rounded_rectangle([72, 146, 72 + bw, 188], radius=21, fill=badge_bg)
-        draw.text((90, 154), badge_text, font=font_badge, fill=badge_fg)
+        draw.rounded_rectangle([72, 134, 72 + bw, 176], radius=8, fill=badge_bg)
+        draw.text((90, 142), badge_text, font=font_badge, fill=badge_fg)
 
-        lines = _wrap_text(draw, item.title.strip(), font_title, max_width=1040, max_lines=4)
-        y = 218
+        lines = _wrap_text(draw, item.title.strip(), font_title, max_width=1050, max_lines=4)
+        y = 206
         for line in lines:
             draw.text((72, y), line, font=font_title, fill=_WHITE)
             y += 60
 
+        accent_color = badge_bg if badge_bg != _GRAPHITE else _WHITE
         accent_y = y + 18
-        draw.line([(72, accent_y), (260, accent_y)], fill=_CORAL, width=5)
+        draw.line([(72, accent_y), (220, accent_y)], fill=accent_color, width=5)
 
         lead = clean_media_boilerplate(item.summary.strip())
-        if lead and lead.casefold() != item.title.strip().casefold() and accent_y + 42 < 580:
-            fitted_lead = _truncate_line_to_width(draw, lead, font_sub, max_width=1040)
-            draw.text((72, accent_y + 34), fitted_lead, font=font_sub, fill=_MUTED)
+        if lead and lead.casefold() != item.title.strip().casefold() and accent_y + 42 < 565:
+            lead_lines = _wrap_text(draw, lead, font_sub, max_width=1050, max_lines=2)
+            ly = accent_y + 34
+            for lead_line in lead_lines:
+                if ly + 32 >= 585:
+                    break
+                draw.text((72, ly), lead_line, font=font_sub, fill=_ROSE_MUTED)
+                ly += 36
+
+        _draw_burgundy_footer(draw)
 
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92, optimize=True)

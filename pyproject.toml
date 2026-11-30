@@ -27,6 +27,9 @@ voronezh-bot = "voronezh_news_bot.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+voronezh_news_bot = ["fonts/*.ttf"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

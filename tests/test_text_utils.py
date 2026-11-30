@@ -9,6 +9,7 @@ from voronezh_news_bot.config import DEFAULT_EXCLUDE_KEYWORDS
 from voronezh_news_bot.models import NewsItem
 from voronezh_news_bot.text_utils import (
     build_social_links_html,
+    clean_editorial_title,
     clean_media_boilerplate,
     encode_media_url,
     extract_first_image_url,
@@ -465,6 +466,21 @@ class TextUtilsTests(unittest.TestCase):
                 time_a=now,
                 time_b=now - timedelta(hours=3),
             )
+        )
+
+        self.assertEqual(
+            clean_editorial_title("⚠️ Уважаемые воронежцы! Завтра отключат воду в центре — РИА «Воронеж»"),
+            "Завтра отключат воду в центре",
+        )
+        self.assertEqual(
+            clean_editorial_title("Пресс-служба мэрии Воронежа сообщает, что движение на проспекте Революции открыли"),
+            "Движение на проспекте Революции открыли",
+        )
+        self.assertEqual(
+            clean_media_boilerplate(
+                "По информации пресс-службы ведомства, автобусы вернулись на линию. #Воронеж #Транспорт"
+            ),
+            "Автобусы вернулись на линию.",
         )
 
 

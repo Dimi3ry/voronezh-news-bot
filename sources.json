@@ -124,5 +124,45 @@
     "priority": 14,
     "kind": "vk_wall",
     "assume_voronezh": true
+  },
+  {
+    "id": "vk_mchs36",
+    "name": "ВК МЧС Воронежской области",
+    "url": "https://vk.com/mchs36",
+    "enabled": true,
+    "default_tag": "Происшествия",
+    "priority": 15,
+    "kind": "vk_wall",
+    "assume_voronezh": false
+  },
+  {
+    "id": "vk_mvd36",
+    "name": "ВК МВД и ГАИ Воронежской области",
+    "url": "https://vk.com/36mvd",
+    "enabled": true,
+    "default_tag": "Происшествия",
+    "priority": 16,
+    "kind": "vk_wall",
+    "assume_voronezh": false
+  },
+  {
+    "id": "vk_fakel",
+    "name": "ВК ФК «Факел»",
+    "url": "https://vk.com/pfcfakel",
+    "enabled": true,
+    "default_tag": "Спорт",
+    "priority": 17,
+    "kind": "vk_wall",
+    "assume_voronezh": true
+  },
+  {
+    "id": "vk_buran",
+    "name": "ВК ХК «Буран»",
+    "url": "https://vk.com/hcburan_vrn",
+    "enabled": true,
+    "default_tag": "Спорт",
+    "priority": 18,
+    "kind": "vk_wall",
+    "assume_voronezh": true
   }
 ]

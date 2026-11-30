@@ -278,6 +278,7 @@ class MaxClient:
         tz_name: str = "Europe/Moscow",
         card_factory: Callable[[], bytes | None] | None = None,
         social_links: tuple[tuple[str, str], ...] | None = None,
+        brand_badge: bool = False,
     ) -> str:
         """Публикует новость в канал MAX с фото, брендированной карточкой или текстом."""
         html_text = format_telegram_post(
@@ -290,7 +291,12 @@ class MaxClient:
         )
         if send_images:
             prepared: tuple[bytes, str] | None = (
-                download_and_prepare_image(self._session, item.image_url, timeout=self.timeout)
+                download_and_prepare_image(
+                    self._session,
+                    item.image_url,
+                    timeout=self.timeout,
+                    brand_badge=brand_badge,
+                )
                 if item.image_url
                 else None
             )

@@ -8,6 +8,8 @@ import logging
 import requests
 from PIL import Image, UnidentifiedImageError
 
+from .card_renderer import apply_brand_badge_to_photo
+
 logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 9_500_000
@@ -20,8 +22,9 @@ def download_and_prepare_image(
     image_url: str,
     *,
     timeout: int = 12,
+    brand_badge: bool = False,
 ) -> tuple[bytes, str] | None:
-    """Скачивает картинку и при необходимости конвертирует WEBP/RGBA в JPEG."""
+    """Скачивает картинку, конвертирует при необходимости в JPEG и опционально ставит бейдж."""
     try:
         resp = session.get(
             image_url,
@@ -47,20 +50,28 @@ def download_and_prepare_image(
                 return None
 
             fmt = (img.format or "").upper()
-            if fmt in {"JPEG", "JPG"} and len(raw) <= 5_000_000:
-                return raw, "news.jpg"
-            if fmt == "PNG" and len(raw) <= 5_000_000:
-                return raw, "news.png"
+            result_bytes: bytes
+            result_name: str
+            if fmt in {"JPEG", "JPG"} and len(raw) <= 5_000_000 and max(width, height) <= 1920:
+                result_bytes, result_name = raw, "news.jpg"
+            elif fmt == "PNG" and len(raw) <= 5_000_000 and max(width, height) <= 1920 and not brand_badge:
+                result_bytes, result_name = raw, "news.png"
+            else:
+                rgb = img.convert("RGB")
+                if max(width, height) > 1920:
+                    rgb.thumbnail((1920, 1920))
+                out = io.BytesIO()
+                rgb.save(out, format="JPEG", quality=88, optimize=True)
+                converted = out.getvalue()
+                if len(converted) > MAX_IMAGE_BYTES:
+                    return None
+                result_bytes, result_name = converted, "news.jpg"
 
-            rgb = img.convert("RGB")
-            if max(width, height) > 1920:
-                rgb.thumbnail((1920, 1920))
-            out = io.BytesIO()
-            rgb.save(out, format="JPEG", quality=88, optimize=True)
-            converted = out.getvalue()
-            if len(converted) > MAX_IMAGE_BYTES:
-                return None
-            return converted, "news.jpg"
+            if brand_badge:
+                badged = apply_brand_badge_to_photo(result_bytes)
+                if badged is not None and len(badged) <= MAX_IMAGE_BYTES:
+                    return badged, "news.jpg"
+            return result_bytes, result_name
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         logger.debug("Файл %s не является корректным изображением: %s", image_url, exc)
         return None

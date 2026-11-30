@@ -53,6 +53,7 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertTrue(settings.enable_holiday_posts)
                 self.assertTrue(settings.enable_submissions)
                 self.assertTrue(settings.enable_branded_cards)
+                self.assertTrue(settings.enable_photo_watermark)
                 self.assertTrue(settings.alert_on_errors)
                 self.assertEqual(settings.source_alert_threshold, 3)
                 self.assertEqual(settings.http_timeout_seconds, 28)
@@ -104,6 +105,11 @@ class ConfigAndCLITests(unittest.TestCase):
             )
             loaded = load_sources(src_file)
             self.assertEqual([s.id for s in loaded], ["a", "b"])
+
+    def test_repo_sources_json_includes_expanded_official_and_sport_feeds(self) -> None:
+        loaded = load_sources(Path("sources.json"))
+        ids = {src.id for src in loaded}
+        self.assertTrue({"vk_mchs36", "vk_mvd36", "vk_fakel", "vk_buran"}.issubset(ids))
 
     def test_cli_dry_run_with_missing_env_returns_zero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

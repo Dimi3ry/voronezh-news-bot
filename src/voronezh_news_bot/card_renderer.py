@@ -10,11 +10,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .digest import HolidayInfo, WeatherSummary
 from .models import NewsItem
-from .text_utils import clean_media_boilerplate, pick_news_topic_label
+from .text_utils import clean_editorial_title, clean_media_boilerplate, pick_news_topic_label
 
 logger = logging.getLogger(__name__)
 
+_BUNDLED_FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+
 _FONT_BOLD_CANDIDATES: tuple[str, ...] = (
+    str(_BUNDLED_FONTS_DIR / "Montserrat-Bold.ttf"),
     r"C:\Windows\Fonts\Montserrat-Bold.ttf",
     r"C:\Windows\Fonts\Inter-Bold.ttf",
     r"C:\Windows\Fonts\segoeuib.ttf",
@@ -27,6 +30,7 @@ _FONT_BOLD_CANDIDATES: tuple[str, ...] = (
 )
 
 _FONT_REG_CANDIDATES: tuple[str, ...] = (
+    str(_BUNDLED_FONTS_DIR / "GolosText-Regular.ttf"),
     r"C:\Windows\Fonts\GolosText-Regular.ttf",
     r"C:\Windows\Fonts\Inter-Regular.ttf",
     r"C:\Windows\Fonts\segoeui.ttf",
@@ -137,7 +141,7 @@ def _draw_pulse_glyph(
     *,
     width: int = 58,
     height: int = 34,
-    color: tuple[int, int, int] = _WHITE,
+    color: tuple[int, ...] = _WHITE,
     stroke: int = 4,
 ) -> None:
     """Рисует лаконичный логотип-сигнал канала «Пульс Воронеж»."""
@@ -457,7 +461,8 @@ def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
         draw.rounded_rectangle([72, 134, 72 + bw, 176], radius=8, fill=badge_bg)
         draw.text((90, 142), badge_text, font=font_badge, fill=badge_fg)
 
-        lines = _wrap_text(draw, item.title.strip(), font_title, max_width=1050, max_lines=4)
+        card_title = clean_editorial_title(item.title) or item.title.strip()
+        lines = _wrap_text(draw, card_title, font_title, max_width=1050, max_lines=4)
         y = 206
         for line in lines:
             draw.text((72, y), line, font=font_title, fill=_WHITE)
@@ -468,7 +473,7 @@ def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
         draw.line([(72, accent_y), (220, accent_y)], fill=accent_color, width=5)
 
         lead = clean_media_boilerplate(item.summary.strip())
-        if lead and lead.casefold() != item.title.strip().casefold() and accent_y + 42 < 565:
+        if lead and lead.casefold() != card_title.casefold() and accent_y + 42 < 565:
             lead_lines = _wrap_text(draw, lead, font_sub, max_width=1050, max_lines=2)
             ly = accent_y + 34
             for lead_line in lead_lines:
@@ -484,4 +489,70 @@ def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
         return buf.getvalue()
     except Exception as exc:
         logger.warning("Не удалось сгенерировать карточку новости: %s", exc)
+        return None
+
+
+def apply_brand_badge_to_photo(image_bytes: bytes) -> bytes | None:
+    """Накладывает в правый верхний угол фото полупрозрачный мини-бейдж «ПУЛЬС ВОРОНЕЖ»."""
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as src:
+            width, height = src.size
+            if min(width, height) < 220:
+                return None
+            base = src.convert("RGBA")
+
+        overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+
+        font_size = max(13, min(26, round(width * 0.022)))
+        font = _load_font(font_size, bold=True)
+        label = "ПУЛЬС ВОРОНЕЖ"
+        bbox = draw.textbbox((0, 0), label, font=font)
+        text_w = bbox[2] - bbox[0]
+        text_h = bbox[3] - bbox[1]
+
+        glyph_w = max(22, round(font_size * 1.45))
+        glyph_h = max(14, round(font_size * 0.9))
+        pad_x = max(12, round(font_size * 0.72))
+        pad_y = max(8, round(font_size * 0.48))
+        gap = max(8, round(font_size * 0.42))
+        margin = max(14, round(min(width, height) * 0.026))
+
+        pill_w = pad_x * 2 + glyph_w + gap + text_w
+        pill_h = max(text_h, glyph_h) + pad_y * 2
+        if pill_w + margin * 2 > width * 0.72:
+            return None
+
+        x1 = width - margin
+        x0 = x1 - pill_w
+        y0 = margin
+        y1 = y0 + pill_h
+
+        draw.rounded_rectangle(
+            [x0, y0, x1, y1],
+            radius=max(8, pill_h // 4),
+            fill=(107, 15, 26, 178),
+            outline=(255, 255, 255, 78),
+            width=1,
+        )
+        glyph_y = y0 + (pill_h - glyph_h) // 2
+        _draw_pulse_glyph(
+            draw,
+            x0 + pad_x,
+            glyph_y,
+            width=glyph_w,
+            height=glyph_h,
+            color=(255, 255, 255, 235),
+            stroke=max(2, round(font_size * 0.14)),
+        )
+        text_x = x0 + pad_x + glyph_w + gap - bbox[0]
+        text_y = y0 + (pill_h - text_h) // 2 - bbox[1]
+        draw.text((text_x, text_y), label, font=font, fill=(255, 255, 255, 235))
+
+        merged = Image.alpha_composite(base, overlay).convert("RGB")
+        out = io.BytesIO()
+        merged.save(out, format="JPEG", quality=90, optimize=True)
+        return out.getvalue()
+    except Exception as exc:
+        logger.debug("Не удалось наложить брендированный бейдж на фото: %s", exc)
         return None

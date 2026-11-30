@@ -11,6 +11,7 @@ from functools import partial
 from zoneinfo import ZoneInfo
 
 from .card_renderer import (
+    apply_brand_badge_to_photo,
     render_holiday_card,
     render_morning_weather_card,
     render_news_card,
@@ -421,6 +422,7 @@ class VoronezhNewsBot:
                     tz_name=self.settings.timezone,
                     card_factory=card_factory,
                     social_links=self.settings.social_links,
+                    brand_badge=self.settings.enable_photo_watermark,
                 )
                 self.storage.record_item(item, posted=True, telegram_message_id=msg_id)
                 recent_posted.append({
@@ -445,6 +447,7 @@ class VoronezhNewsBot:
                             tz_name=self.settings.timezone,
                             card_factory=card_factory,
                             social_links=self.settings.social_links,
+                            brand_badge=self.settings.enable_photo_watermark,
                         )
                         report.vk_posted += 1
                         self._clear_alert("vk_auth_err")
@@ -472,6 +475,7 @@ class VoronezhNewsBot:
                             tz_name=self.settings.timezone,
                             card_factory=card_factory,
                             social_links=self.settings.social_links,
+                            brand_badge=self.settings.enable_photo_watermark,
                         )
                         report.max_posted += 1
                         self._clear_alert("max_auth_err")
@@ -982,6 +986,10 @@ class VoronezhNewsBot:
             downloaded = self.telegram.download_file_bytes(str(sub["photo_file_id"]))
             if downloaded is not None:
                 photo_bytes, filename = downloaded
+                if self.settings.enable_photo_watermark:
+                    badged = apply_brand_badge_to_photo(photo_bytes)
+                    if badged is not None:
+                        photo_bytes, filename = badged, "submission.jpg"
 
         if self.telegram is not None:
             self._send_telegram_rubric(post_html, photo_bytes=photo_bytes, filename=filename)

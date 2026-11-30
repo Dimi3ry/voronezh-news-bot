@@ -136,6 +136,46 @@ DEFAULT_SOURCES: tuple[FeedSource, ...] = (
         kind="vk_wall",
         assume_voronezh=True,
     ),
+    FeedSource(
+        id="vk_mchs36",
+        name="ВК МЧС Воронежской области",
+        url="https://vk.com/mchs36",
+        enabled=True,
+        default_tag="Происшествия",
+        priority=15,
+        kind="vk_wall",
+        assume_voronezh=False,
+    ),
+    FeedSource(
+        id="vk_mvd36",
+        name="ВК МВД и ГАИ Воронежской области",
+        url="https://vk.com/36mvd",
+        enabled=True,
+        default_tag="Происшествия",
+        priority=16,
+        kind="vk_wall",
+        assume_voronezh=False,
+    ),
+    FeedSource(
+        id="vk_fakel",
+        name="ВК ФК «Факел»",
+        url="https://vk.com/pfcfakel",
+        enabled=True,
+        default_tag="Спорт",
+        priority=17,
+        kind="vk_wall",
+        assume_voronezh=True,
+    ),
+    FeedSource(
+        id="vk_buran",
+        name="ВК ХК «Буран»",
+        url="https://vk.com/hcburan_vrn",
+        enabled=True,
+        default_tag="Спорт",
+        priority=18,
+        kind="vk_wall",
+        assume_voronezh=True,
+    ),
 )
 
 VALID_SCOPES = frozenset({"city", "region", "all"})
@@ -242,6 +282,7 @@ class Settings:
     enable_admin_commands: bool = True
     enable_submissions: bool = True
     enable_branded_cards: bool = True
+    enable_photo_watermark: bool = True
     alert_on_errors: bool = True
     source_alert_threshold: int = 3
     vk_access_token: str | None = None
@@ -350,6 +391,7 @@ def load_settings(
         enable_admin_commands=_parse_bool(os.environ.get("ENABLE_ADMIN_COMMANDS"), True),
         enable_submissions=_parse_bool(os.environ.get("ENABLE_SUBMISSIONS"), True),
         enable_branded_cards=_parse_bool(os.environ.get("ENABLE_BRANDED_CARDS"), True),
+        enable_photo_watermark=_parse_bool(os.environ.get("ENABLE_PHOTO_WATERMARK"), True),
         alert_on_errors=_parse_bool(os.environ.get("ALERT_ON_ERRORS"), True),
         source_alert_threshold=max(1, int(os.environ.get("SOURCE_ALERT_THRESHOLD", "3"))),
         vk_access_token=os.environ.get("VK_ACCESS_TOKEN", "").strip() or None,

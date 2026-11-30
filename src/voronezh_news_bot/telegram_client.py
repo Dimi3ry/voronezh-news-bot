@@ -225,9 +225,9 @@ class TelegramClient:
         filename = file_path.rsplit("/", 1)[-1] or "submission.jpg"
         return resp.content, filename
 
-    def download_and_prepare_image(self, image_url: str) -> tuple[bytes, str] | None:
+    def download_and_prepare_image(self, image_url: str, *, brand_badge: bool = False) -> tuple[bytes, str] | None:
         """Скачивает картинку и при необходимости конвертирует WEBP/RGBA в JPEG для Telegram."""
-        return _prepare_image(self._session, image_url, timeout=self.timeout)
+        return _prepare_image(self._session, image_url, timeout=self.timeout, brand_badge=brand_badge)
 
     def publish_news_item(
         self,
@@ -241,11 +241,12 @@ class TelegramClient:
         tz_name: str = "Europe/Moscow",
         card_factory: Callable[[], bytes | None] | None = None,
         social_links: tuple[tuple[str, str], ...] | None = None,
+        brand_badge: bool = False,
     ) -> int:
         """Публикует новость в канал с картинкой, фирменной карточкой-заглушкой или текстом."""
         if send_images:
             prepared: tuple[bytes, str] | None = (
-                self.download_and_prepare_image(item.image_url) if item.image_url else None
+                self.download_and_prepare_image(item.image_url, brand_badge=brand_badge) if item.image_url else None
             )
             if prepared is None and card_factory is not None:
                 card_bytes = card_factory()

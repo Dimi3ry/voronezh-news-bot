@@ -1126,17 +1126,97 @@ _BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"\s*(?:фото|видео)\s*:\s*(?:соцсети|архив|предоставлено|читател\w*|риа\s*воронеж|горком36|мо[её]!)?[^.!?]*$",
         re.IGNORECASE,
     ),
+    re.compile(r"\s*(?:подпишись|следите\s+за\s+новостями|больше\s+новостей)\b[^.!?]*$", re.IGNORECASE),
+    re.compile(r"(?:\s+#[A-Za-zА-Яа-яЁё0-9_]+){2,}\s*$"),
     re.compile(r"\s*\b(?:12|16|18)\+\s*$"),
 )
 
+_LEAD_WATER_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^[🛠⚠❗⚡🔥📢💬📌👉🔹🔸📍✅⛔🚨\uFE0F\s]+"),
+    re.compile(
+        r"^(?:Уважаем(?:ые|ый|ая)\s+"
+        r"(?:воронежцы|жители(?:\s+Воронежа|\s+области|\s+региона)?|горожане|"
+        r"абоненты|пассажиры|водители|автовладельцы|родители|друзья)|"
+        r"Дорогие\s+(?:воронежцы|земляки|друзья)|Друзья)[!,.:\s]+",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:Внимание[!,.:\s]+|Вниманию\s+(?:жителей|воронежцев|пассажиров|водителей)[!,.:\s]+)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:(?:В\s+)?пресс-?служб[аеы]\s+[^,.!?:]{2,55}|"
+        r"(?:В\s+)?(?:мэрии|администрации)\s+(?:Воронежа|города)|"
+        r"(?:ГУ\s+)?МЧС(?:\s+России)?\s+по\s+Воронежской\s+области|"
+        r"(?:ГУ\s+)?МВД(?:\s+России)?\s+по\s+Воронежской\s+области|"
+        r"(?:Госавтоинспекция|ГИБДД|Прокуратура|Следственный\s+комитет|СК)\s+[^,.!?:]{0,45})"
+        r"\s+(?:сообщает|сообщил[аи]?|информирует|напоминает|предупреждает|"
+        r"рассказал[аи]?|уточняет|уточнил[аи]?|отметил[аи]?|заявил[аи]?)"
+        r"\s*(?:,\s*что\b|:)\s*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:Сообщаем|Информируем|Напоминаем|Доводим\s+до\s+сведения|Стало\s+известно)\s*,\s*что\s+",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^По\s+(?:информации|данным|сведениям)\s+"
+        r"(?:пресс-?службы\s+[^,.!?:]{2,45}|ведомства|администрации\s+(?:города|Воронежа)|источника)"
+        r"\s*[,:]\s*",
+        re.IGNORECASE,
+    ),
+)
+
+_TITLE_MEDIA_SUFFIX_RE = re.compile(
+    r"\s*(?:[\[(](?:фото|видео|обновлено|эксклюзив)[\])]|"
+    r"[—–-]\s*(?:риа\s*«?воронеж»?|вести\s*воронеж|мо[её]!\s*online|горком\s*36|абирег))\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_lead_water(text: str, *, min_remaining: int = 18) -> str:
+    current = text.strip()
+    for _ in range(3):
+        changed = False
+        for pat in _LEAD_WATER_PATTERNS:
+            m = pat.match(current)
+            if not m:
+                continue
+            tail = current[m.end():].strip(" ,—–-•")
+            if len(tail) >= min_remaining:
+                current = tail
+                changed = True
+                break
+        if not changed:
+            break
+    return current
+
+
+def clean_editorial_title(title: str, *, max_len: int = 145) -> str:
+    """Очищает заголовок от канцелярита пресс-релизов, лишних эмодзи и хвостов СМИ."""
+    cleaned = re.sub(r"\s+", " ", (title or "").strip())
+    if not cleaned:
+        return ""
+    cleaned = _TITLE_MEDIA_SUFFIX_RE.sub("", cleaned).strip()
+    cleaned = _strip_lead_water(cleaned, min_remaining=18)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,—-•")
+    if cleaned and cleaned[0].islower():
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    if len(cleaned) > max_len:
+        cleaned = truncate_text(cleaned, max_len)
+    return cleaned
+
 
 def clean_media_boilerplate(text: str) -> str:
-    """Вырезает шаблонные фразы СМИ и приписки со ссылками на источники."""
+    """Вырезает шаблонные фразы СМИ, канцелярские вступления и приписки со ссылками."""
     cleaned = text.strip()
     if not cleaned:
         return ""
+    cleaned = _strip_lead_water(cleaned, min_remaining=18)
     for pat in _BOILERPLATE_PATTERNS:
-        cleaned = pat.sub("", cleaned).strip()
+        candidate = pat.sub("", cleaned).strip()
+        if candidate:
+            cleaned = candidate
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,—-•")
     if cleaned and cleaned[0].islower():
         cleaned = cleaned[0].upper() + cleaned[1:]
@@ -1481,8 +1561,8 @@ def format_telegram_post(
     def _join_sections(*parts: str) -> str:
         return "\n\n".join(part for part in parts if part)
 
-    # Сначала формируем заголовок (с плашкой ⚡️ СРОЧНО для критических новостей)
-    raw_title = item.title.strip()
+    # Сначала формируем заголовок (очищенный от штампов и при необходимости с плашкой ⚡️ СРОЧНО)
+    raw_title = clean_editorial_title(item.title) or item.title.strip()
     if item.is_urgent:
         prefix = "⚡️ <b>СРОЧНО • "
         header = f"{prefix}{html.escape(raw_title, quote=False)}</b>"
@@ -1613,7 +1693,7 @@ def format_vk_post(
         footer_parts.append(social_line)
 
     footer = "\n".join(footer_parts)
-    raw_title = item.title.strip()
+    raw_title = clean_editorial_title(item.title) or item.title.strip()
     header = f"⚡️ СРОЧНО • {raw_title}" if item.is_urgent else f"{emoji} {raw_title}"
 
     shown_summary, address_snippet = _prepare_summary_and_addresses(

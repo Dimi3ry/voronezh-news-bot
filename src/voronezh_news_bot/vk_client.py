@@ -551,6 +551,7 @@ class VKClient:
         tz_name: str = "Europe/Moscow",
         card_factory: Callable[[], bytes | None] | None = None,
         social_links: tuple[tuple[str, str], ...] | None = None,
+        brand_badge: bool = False,
     ) -> int:
         """Публикует новость (с фото или карточкой при наличии) на стену сообщества ВКонтакте."""
         gid = self.resolve_group_id()
@@ -565,7 +566,12 @@ class VKClient:
         attachment: str | None = None
         if send_images:
             prepared = (
-                download_and_prepare_image(self._session, item.image_url, timeout=self.timeout)
+                download_and_prepare_image(
+                    self._session,
+                    item.image_url,
+                    timeout=self.timeout,
+                    brand_badge=brand_badge,
+                )
                 if item.image_url
                 else None
             )

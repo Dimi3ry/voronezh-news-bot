@@ -93,12 +93,14 @@ class TextUtilsTests(unittest.TestCase):
             categories=["Культура и отдых", "Город"],
             published_at=datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc),
         )
-        # По умолчанию источник, ссылка и дата/время скрыты
+        # По умолчанию источник и дата/время скрыты, но подвал со ссылками на каналы присутствует
         caption = format_telegram_post(item, max_length=1024, tz_name="Europe/Moscow")
         self.assertLessEqual(len(caption), 1024)
         self.assertNotIn("РИА", caption)
         self.assertNotIn("riavrn.ru", caption)
-        self.assertNotIn("<a href=", caption)
+        self.assertIn('<a href="https://t.me/pulse_36">Telegram</a>', caption)
+        self.assertIn('<a href="https://max.ru/channel_pulse_36">MAX</a>', caption)
+        self.assertIn('<a href="https://vk.ru/pulse_36">ВК</a>', caption)
         self.assertNotIn("26.11.2026", caption)
         self.assertNotIn("21:00", caption)
         self.assertIn("&lt;b&gt;новую&lt;/b&gt; выставку &amp; ярмарку", caption)
@@ -195,6 +197,9 @@ class TextUtilsTests(unittest.TestCase):
         self.assertTrue(vk_post.startswith("⚡️ СРОЧНО • "))
         self.assertNotIn("<b>", vk_post)
         self.assertNotIn("Подробнее читайте", vk_post)
+        self.assertIn("https://t.me/pulse_36", vk_post)
+        self.assertIn("https://max.ru/channel_pulse_36", vk_post)
+        self.assertIn("https://vk.ru/pulse_36", vk_post)
         self.assertEqual(
             telegram_html_to_vk_text("☀️ <b>Доброе утро!</b>\n\n• Пункт 1"),
             "☀️ Доброе утро!\n\n• Пункт 1",

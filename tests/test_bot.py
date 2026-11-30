@@ -576,8 +576,10 @@ class BotWorkflowTests(unittest.TestCase):
         self.assertEqual(len(tg.photos), 2)
         self.assertEqual(tg.photos[1][0], "@voronezh_news")
         self.assertIn("Шишкова", tg.photos[1][3])
+        self.assertIn('<a href="https://t.me/pulse_36">Telegram</a>', tg.photos[1][3])
         self.assertEqual(len(vk.posts), 1)
         self.assertIn("Шишкова", vk.posts[0][0])
+        self.assertIn("https://max.ru/channel_pulse_36", vk.posts[0][0])
         self.assertEqual(tg.cleared_markups, [(42, 101)])
 
         # Повторное нажатие игнорируется без дубля

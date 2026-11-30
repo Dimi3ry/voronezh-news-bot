@@ -550,6 +550,7 @@ class VKClient:
         include_timestamp: bool = False,
         tz_name: str = "Europe/Moscow",
         card_factory: Callable[[], bytes | None] | None = None,
+        social_links: tuple[tuple[str, str], ...] | None = None,
     ) -> int:
         """Публикует новость (с фото или карточкой при наличии) на стену сообщества ВКонтакте."""
         gid = self.resolve_group_id()
@@ -558,6 +559,7 @@ class VKClient:
             tz_name=tz_name,
             include_source=include_source,
             include_timestamp=include_timestamp,
+            social_links=social_links,
         )
 
         attachment: str | None = None

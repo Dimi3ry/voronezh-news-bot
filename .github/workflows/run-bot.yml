@@ -102,6 +102,9 @@ jobs:
           MAX_BOT_TOKEN: ${{ secrets.MAX_BOT_TOKEN }}
           MAX_CHAT_ID: ${{ secrets.MAX_CHAT_ID || vars.MAX_CHAT_ID || '' }}
           MAX_API_BASE: ${{ vars.MAX_API_BASE || 'https://platform-api.max.ru' }}
+          SOCIAL_TELEGRAM_URL: ${{ vars.SOCIAL_TELEGRAM_URL || 'https://t.me/pulse_36' }}
+          SOCIAL_MAX_URL: ${{ vars.SOCIAL_MAX_URL || 'https://max.ru/channel_pulse_36' }}
+          SOCIAL_VK_URL: ${{ vars.SOCIAL_VK_URL || 'https://vk.ru/pulse_36' }}
           VORONEZH_SCOPE: ${{ vars.VORONEZH_SCOPE || 'city' }}
           MIN_IMPORTANCE_SCORE: ${{ vars.MIN_IMPORTANCE_SCORE || '2' }}
           ENABLE_LOW_IMPORTANCE_FALLBACK: ${{ vars.ENABLE_LOW_IMPORTANCE_FALLBACK || 'true' }}

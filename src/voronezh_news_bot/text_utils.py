@@ -1377,6 +1377,39 @@ def _prepare_summary_and_addresses(
     return shown_summary, address_snippet
 
 
+DEFAULT_SOCIAL_LINKS: tuple[tuple[str, str], ...] = (
+    ("Telegram", "https://t.me/pulse_36"),
+    ("MAX", "https://max.ru/channel_pulse_36"),
+    ("ВК", "https://vk.ru/pulse_36"),
+)
+
+
+def build_social_links_html(links: tuple[tuple[str, str], ...] | None = None) -> str:
+    """Формирует кликабельную строку «Мы в: Telegram • MAX • ВК» в HTML."""
+    entries = DEFAULT_SOCIAL_LINKS if links is None else links
+    parts = [
+        f'<a href="{html.escape(url.strip(), quote=True)}">{html.escape(label.strip(), quote=False)}</a>'
+        for label, url in entries
+        if label.strip() and url.strip()
+    ]
+    if not parts:
+        return ""
+    return f"📲 Мы в: {' • '.join(parts)}"
+
+
+def build_social_links_vk(links: tuple[tuple[str, str], ...] | None = None) -> str:
+    """Формирует строку «Мы в: Telegram • MAX • ВК» с кликабельными URL для стены ВК."""
+    entries = DEFAULT_SOCIAL_LINKS if links is None else links
+    parts = [
+        f"{label.strip()} ({url.strip()})"
+        for label, url in entries
+        if label.strip() and url.strip()
+    ]
+    if not parts:
+        return ""
+    return f"📲 Мы в: {' • '.join(parts)}"
+
+
 def format_telegram_post(
     item: NewsItem,
     *,
@@ -1384,6 +1417,7 @@ def format_telegram_post(
     tz_name: str = "Europe/Moscow",
     include_source: bool = False,
     include_timestamp: bool = False,
+    social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:
     """Формирует HTML-сообщение для Telegram в рамках лимита символов."""
     emoji = _pick_emoji(item.categories, item.title, item.summary)
@@ -1419,6 +1453,10 @@ def format_telegram_post(
             footer_parts = [f"🕒 {html.escape(time_only, quote=False)}"]
         else:
             footer_parts = []
+
+    social_line = build_social_links_html(social_links)
+    if social_line:
+        footer_parts.append(social_line)
 
     footer = "\n".join(footer_parts)
 
@@ -1517,6 +1555,7 @@ def format_vk_post(
     tz_name: str = "Europe/Moscow",
     include_source: bool = False,
     include_timestamp: bool = False,
+    social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:
     """Формирует текстовый пост для стены сообщества ВКонтакте (без HTML-разметки)."""
     emoji = _pick_emoji(item.categories, item.title, item.summary)
@@ -1550,6 +1589,10 @@ def format_vk_post(
             footer_parts = [f"🕒 {time_only}"]
         else:
             footer_parts = []
+
+    social_line = build_social_links_vk(social_links)
+    if social_line:
+        footer_parts.append(social_line)
 
     footer = "\n".join(footer_parts)
     raw_title = item.title.strip()

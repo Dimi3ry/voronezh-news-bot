@@ -240,6 +240,7 @@ class TelegramClient:
         disable_notification: bool = False,
         tz_name: str = "Europe/Moscow",
         card_factory: Callable[[], bytes | None] | None = None,
+        social_links: tuple[tuple[str, str], ...] | None = None,
     ) -> int:
         """Публикует новость в канал с картинкой, фирменной карточкой-заглушкой или текстом."""
         if send_images:
@@ -258,6 +259,7 @@ class TelegramClient:
                     tz_name=tz_name,
                     include_source=include_source,
                     include_timestamp=include_timestamp,
+                    social_links=social_links,
                 )
                 try:
                     return self.send_photo_bytes(
@@ -283,6 +285,7 @@ class TelegramClient:
             tz_name=tz_name,
             include_source=include_source,
             include_timestamp=include_timestamp,
+            social_links=social_links,
         )
         return self.send_message(
             channel_id,

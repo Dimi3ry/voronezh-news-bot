@@ -254,6 +254,9 @@ class Settings:
     max_bot_token: str | None = None
     max_chat_id: str | None = None
     max_api_base: str = "https://platform-api.max.ru"
+    social_telegram_url: str = "https://t.me/pulse_36"
+    social_max_url: str = "https://max.ru/channel_pulse_36"
+    social_vk_url: str = "https://vk.ru/pulse_36"
     poll_interval_seconds: int = 600
     voronezh_scope: str = "city"
     min_importance_score: int = 2
@@ -284,6 +287,18 @@ class Settings:
     http_retries: int = 2
     proxy_url: str | None = None
     log_level: str = "INFO"
+
+    @property
+    def social_links(self) -> tuple[tuple[str, str], ...]:
+        """Ссылки «Мы в: Telegram • MAX • ВК» для вставки в конец публикаций."""
+        items: list[tuple[str, str]] = []
+        if self.social_telegram_url:
+            items.append(("Telegram", self.social_telegram_url))
+        if self.social_max_url:
+            items.append(("MAX", self.social_max_url))
+        if self.social_vk_url:
+            items.append(("ВК", self.social_vk_url))
+        return tuple(items)
 
 
 def load_settings(
@@ -349,6 +364,21 @@ def load_settings(
         max_chat_id=os.environ.get("MAX_CHAT_ID", "").strip() or None,
         max_api_base=os.environ.get("MAX_API_BASE", "https://platform-api.max.ru").strip()
         or "https://platform-api.max.ru",
+        social_telegram_url=(
+            os.environ["SOCIAL_TELEGRAM_URL"].strip()
+            if "SOCIAL_TELEGRAM_URL" in os.environ
+            else "https://t.me/pulse_36"
+        ),
+        social_max_url=(
+            os.environ["SOCIAL_MAX_URL"].strip()
+            if "SOCIAL_MAX_URL" in os.environ
+            else "https://max.ru/channel_pulse_36"
+        ),
+        social_vk_url=(
+            os.environ["SOCIAL_VK_URL"].strip()
+            if "SOCIAL_VK_URL" in os.environ
+            else "https://vk.ru/pulse_36"
+        ),
         poll_interval_seconds=poll_interval,
         voronezh_scope=scope,
         min_importance_score=max(0, int(os.environ.get("MIN_IMPORTANCE_SCORE", "2"))),

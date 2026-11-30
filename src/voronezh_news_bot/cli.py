@@ -459,6 +459,7 @@ def _cmd_dry_run(bot: VoronezhNewsBot) -> int:
             tz_name=bot.settings.timezone,
             include_source=bot.settings.include_source,
             include_timestamp=bot.settings.include_timestamp,
+            social_links=bot.settings.social_links,
         )
         reasons = ", ".join(item.importance_reasons) or "нет"
         print(

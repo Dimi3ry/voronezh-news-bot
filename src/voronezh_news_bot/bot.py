@@ -34,6 +34,7 @@ from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
 from .text_utils import (
+    build_social_links_html,
     has_street_details,
     is_location_sensitive_event,
     is_urgent_news,
@@ -419,6 +420,7 @@ class VoronezhNewsBot:
                     disable_notification=self.settings.disable_notification,
                     tz_name=self.settings.timezone,
                     card_factory=card_factory,
+                    social_links=self.settings.social_links,
                 )
                 self.storage.record_item(item, posted=True, telegram_message_id=msg_id)
                 recent_posted.append({
@@ -442,6 +444,7 @@ class VoronezhNewsBot:
                             include_timestamp=self.settings.include_timestamp,
                             tz_name=self.settings.timezone,
                             card_factory=card_factory,
+                            social_links=self.settings.social_links,
                         )
                         report.vk_posted += 1
                         self._clear_alert("vk_auth_err")
@@ -468,6 +471,7 @@ class VoronezhNewsBot:
                             include_timestamp=self.settings.include_timestamp,
                             tz_name=self.settings.timezone,
                             card_factory=card_factory,
+                            social_links=self.settings.social_links,
                         )
                         report.max_posted += 1
                         self._clear_alert("max_auth_err")
@@ -632,7 +636,7 @@ class VoronezhNewsBot:
             timeout=self.settings.http_timeout_seconds,
             proxy_url=self.settings.proxy_url,
         )
-        text = build_morning_brief(weather)
+        text = build_morning_brief(weather, social_links=self.settings.social_links)
         if not text:
             return None
         if dry_run:
@@ -664,7 +668,12 @@ class VoronezhNewsBot:
         date_label = _format_ru_date(local_dt)
 
         titles = select_evening_digest_items(self.storage)
-        text = format_evening_digest(titles, date_label=date_label, max_length=3500)
+        text = format_evening_digest(
+            titles,
+            date_label=date_label,
+            max_length=3500,
+            social_links=self.settings.social_links,
+        )
         if not text:
             return None
         if dry_run:
@@ -689,7 +698,7 @@ class VoronezhNewsBot:
         holiday = get_holiday_for_date(local_dt.date())
         if holiday is None:
             return None
-        text = build_holiday_post(holiday)
+        text = build_holiday_post(holiday, social_links=self.settings.social_links)
         if dry_run:
             return text
         card_bytes = (
@@ -963,6 +972,9 @@ class VoronezhNewsBot:
         else:
             post_html = "📸 <b>Новость от подписчика</b>"
         post_html += "\n\n🏷 #Воронеж #ОтПодписчика"
+        social_line = build_social_links_html(self.settings.social_links)
+        if social_line:
+            post_html += f"\n{social_line}"
 
         photo_bytes: bytes | None = None
         filename = "submission.jpg"

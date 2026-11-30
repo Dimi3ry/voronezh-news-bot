@@ -11,7 +11,13 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .storage import NewsStorage
-from .text_utils import _fold_yo, items_are_similar, score_news_importance, truncate_text
+from .text_utils import (
+    _fold_yo,
+    build_social_links_html,
+    items_are_similar,
+    score_news_importance,
+    truncate_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +117,11 @@ def _fmt_temp(value: int) -> str:
     return f"+{value}°" if value > 0 else f"{value}°"
 
 
-def build_morning_brief(weather: WeatherSummary | None) -> str | None:
+def build_morning_brief(
+    weather: WeatherSummary | None,
+    *,
+    social_links: tuple[tuple[str, str], ...] | None = None,
+) -> str | None:
     """Формирует текст утренней сводки Воронежа."""
     if weather is None:
         return None
@@ -144,6 +154,9 @@ def build_morning_brief(weather: WeatherSummary | None) -> str | None:
         lines.extend(alerts)
 
     lines.extend(["", "🏷 #Воронеж #Погода"])
+    social_line = build_social_links_html(social_links)
+    if social_line:
+        lines.append(social_line)
     return "\n".join(lines)
 
 
@@ -212,6 +225,7 @@ def format_evening_digest(
     *,
     date_label: str = "",
     max_length: int = 1024,
+    social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str | None:
     """Красиво оформляет вечерний дайджест «Главное за день» в HTML-формате Telegram."""
     if not titles:
@@ -222,7 +236,14 @@ def format_evening_digest(
         f"🌙 <b>Воронеж. Главное за день{date_suffix}</b>\n"
         "<i>Ключевые события города к этому часу:</i>"
     )
-    footer = "Спокойного вечера, Воронеж! ✨\n🏷 #Воронеж #ГлавноеЗаДень #ИтогиДня"
+    footer_lines = [
+        "Спокойного вечера, Воронеж! ✨",
+        "🏷 #Воронеж #ГлавноеЗаДень #ИтогиДня",
+    ]
+    social_line = build_social_links_html(social_links)
+    if social_line:
+        footer_lines.append(social_line)
+    footer = "\n".join(footer_lines)
 
     def _render_entries(items: list[str], title_limit: int) -> str:
         blocks: list[str] = [header]
@@ -257,6 +278,7 @@ def build_evening_digest(
     min_items: int = 2,
     date_label: str = "",
     max_length: int = 1024,
+    social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str | None:
     """Формирует вечерний дайджест самых важных новостей Воронежа за день."""
     selected = select_evening_digest_items(
@@ -267,7 +289,12 @@ def build_evening_digest(
     )
     if not selected:
         return None
-    return format_evening_digest(selected, date_label=date_label, max_length=max_length)
+    return format_evening_digest(
+        selected,
+        date_label=date_label,
+        max_length=max_length,
+        social_links=social_links,
+    )
 
 
 def local_today_str(tz_name: str = "Europe/Moscow", now_utc: datetime | None = None) -> tuple[str, time]:
@@ -503,14 +530,22 @@ def get_holiday_for_date(target_date: date) -> HolidayInfo | None:
     )
 
 
-def build_holiday_post(holiday: HolidayInfo) -> str:
+def build_holiday_post(
+    holiday: HolidayInfo,
+    *,
+    social_links: tuple[tuple[str, str], ...] | None = None,
+) -> str:
     """Формирует HTML-поздравление с праздником для канала."""
     title = html.escape(holiday.name, quote=False)
     body = html.escape(holiday.greeting, quote=False)
+    footer_lines = [f"🏷 #Воронеж #{holiday.tag}"]
+    social_line = build_social_links_html(social_links)
+    if social_line:
+        footer_lines.append(social_line)
     return "\n\n".join([
         f"{holiday.emoji} <b>Сегодня — {title}!</b>",
         body,
-        f"🏷 #Воронеж #{holiday.tag}",
+        "\n".join(footer_lines),
     ])
 
 

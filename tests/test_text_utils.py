@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from voronezh_news_bot.config import DEFAULT_EXCLUDE_KEYWORDS
 from voronezh_news_bot.models import NewsItem
 from voronezh_news_bot.text_utils import (
+    build_social_links_html,
     clean_media_boilerplate,
     encode_media_url,
     extract_first_image_url,
@@ -197,12 +198,17 @@ class TextUtilsTests(unittest.TestCase):
         self.assertTrue(vk_post.startswith("⚡️ СРОЧНО • "))
         self.assertNotIn("<b>", vk_post)
         self.assertNotIn("Подробнее читайте", vk_post)
-        self.assertIn("https://t.me/pulse_36", vk_post)
-        self.assertIn("https://max.ru/channel_pulse_36", vk_post)
-        self.assertIn("https://vk.ru/pulse_36", vk_post)
+        self.assertIn(
+            "📲 Наши каналы:\nTelegram: https://t.me/pulse_36\nMAX: https://max.ru/channel_pulse_36",
+            vk_post,
+        )
+        self.assertNotIn("https://vk.ru/pulse_36", vk_post)
         self.assertEqual(
-            telegram_html_to_vk_text("☀️ <b>Доброе утро!</b>\n\n• Пункт 1"),
-            "☀️ Доброе утро!\n\n• Пункт 1",
+            telegram_html_to_vk_text(f"☀️ <b>Доброе утро!</b>\n\n• Пункт 1\n\n{build_social_links_html()}"),
+            (
+                "☀️ Доброе утро!\n\n• Пункт 1\n\n"
+                "📲 Наши каналы:\nTelegram: https://t.me/pulse_36\nMAX: https://max.ru/channel_pulse_36"
+            ),
         )
 
     def test_street_detection_and_formatting_in_telegram_and_vk(self) -> None:

@@ -1397,17 +1397,35 @@ def build_social_links_html(links: tuple[tuple[str, str], ...] | None = None) ->
     return f"📲 Мы в: {' • '.join(parts)}"
 
 
+def _is_vk_social_link(label: str, url: str) -> bool:
+    """Проверяет, ведёт ли ссылка в ВКонтакте (чтобы не дублировать самоссылку в постах ВК)."""
+    norm_label = label.strip().lower()
+    if norm_label in {"вк", "vk", "вконтакте", "vkontakte"}:
+        return True
+    try:
+        host = urlsplit(url.strip()).netloc.lower()
+    except ValueError:
+        host = ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host in {"vk.com", "vk.ru"}
+
+
 def build_social_links_vk(links: tuple[tuple[str, str], ...] | None = None) -> str:
-    """Формирует строку «Мы в: Telegram • MAX • ВК» с кликабельными URL для стены ВК."""
+    """Формирует блок «Наши каналы» с прямыми ссылками для стены ВК (без самоссылки на ВК)."""
     entries = DEFAULT_SOCIAL_LINKS if links is None else links
-    parts = [
-        f"{label.strip()} ({url.strip()})"
-        for label, url in entries
-        if label.strip() and url.strip()
-    ]
-    if not parts:
+    lines: list[str] = []
+    for label, url in entries:
+        clean_label = label.strip()
+        clean_url = url.strip()
+        if not clean_label or not clean_url:
+            continue
+        if _is_vk_social_link(clean_label, clean_url):
+            continue
+        lines.append(f"{clean_label}: {clean_url}")
+    if not lines:
         return ""
-    return f"📲 Мы в: {' • '.join(parts)}"
+    return "📲 Наши каналы:\n" + "\n".join(lines)
 
 
 def format_telegram_post(
@@ -1620,8 +1638,22 @@ def format_vk_post(
     return truncate_text(text, max_length)
 
 
+def _replace_social_footer_for_vk(match: re.Match[str]) -> str:
+    """Переводит HTML-строку «📲 Мы в: ...» в аккуратный блок «📲 Наши каналы:» для ВК."""
+    line_body = match.group(1)
+    pairs = [
+        (html.unescape(re.sub(r"<[^>]+>", "", label)).strip(), html.unescape(url).strip())
+        for url, label in re.findall(r"<a\s+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", line_body, flags=re.I | re.S)
+    ]
+    if not pairs:
+        return match.group(0)
+    vk_block = build_social_links_vk(tuple(pairs))
+    return vk_block
+
+
 def telegram_html_to_vk_text(html_text: str) -> str:
     """Преобразует HTML-пост Telegram (утренняя сводка/дайджест) в чистый текст для ВК."""
-    text = re.sub(r"<a\s+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", r"\2 (\1)", html_text, flags=re.I | re.S)
+    text = re.sub(r"^📲\s*Мы в:\s*(.+)$", _replace_social_footer_for_vk, html_text, flags=re.M)
+    text = re.sub(r"<a\s+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", r"\2 (\1)", text, flags=re.I | re.S)
     text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre|blockquote)>", "", text, flags=re.I)
     return html.unescape(text).strip()

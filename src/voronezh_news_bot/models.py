@@ -64,6 +64,7 @@ class CycleReport:
     seeded_skipped: int = 0
     posted: int = 0
     vk_posted: int = 0
+    max_posted: int = 0
     paused: bool = False
     quiet_hours: bool = False
     errors: list[str] = field(default_factory=list)

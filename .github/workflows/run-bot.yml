@@ -99,6 +99,9 @@ jobs:
           VK_DEVICE_ID: ${{ secrets.VK_DEVICE_ID }}
           VK_GROUP_ID: ${{ secrets.VK_GROUP_ID || vars.VK_GROUP_ID || '' }}
           VK_API_VERSION: ${{ vars.VK_API_VERSION || '5.199' }}
+          MAX_BOT_TOKEN: ${{ secrets.MAX_BOT_TOKEN }}
+          MAX_CHAT_ID: ${{ secrets.MAX_CHAT_ID || vars.MAX_CHAT_ID || '' }}
+          MAX_API_BASE: ${{ vars.MAX_API_BASE || 'https://platform-api2.max.ru' }}
           VORONEZH_SCOPE: ${{ vars.VORONEZH_SCOPE || 'city' }}
           MIN_IMPORTANCE_SCORE: ${{ vars.MIN_IMPORTANCE_SCORE || '2' }}
           ENABLE_LOW_IMPORTANCE_FALLBACK: ${{ vars.ENABLE_LOW_IMPORTANCE_FALLBACK || 'true' }}

@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .config import Settings, load_settings, load_sources
+from .max_client import MaxClient, MaxError
 from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
@@ -122,6 +123,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--check-vk",
         action="store_true",
         help="Проверить токен ВКонтакте и доступ к целевому сообществу",
+    )
+    mode.add_argument(
+        "--check-max",
+        action="store_true",
+        help="Проверить токен бота MAX и показать доступные chat_id каналов/чатов",
     )
     mode.add_argument(
         "--vk-auth-url",
@@ -272,6 +278,55 @@ def _cmd_check_vk(settings: Settings, storage: NewsStorage) -> int:
     return 0
 
 
+def _build_max_client(settings: Settings) -> MaxClient | None:
+    if not settings.max_bot_token or not settings.max_chat_id:
+        return None
+    return MaxClient(
+        settings.max_bot_token,
+        settings.max_chat_id,
+        timeout=settings.http_timeout_seconds,
+        proxy_url=settings.proxy_url,
+        api_base=settings.max_api_base,
+    )
+
+
+def _cmd_check_max(settings: Settings) -> int:
+    if not settings.max_bot_token:
+        print("Не задан MAX_BOT_TOKEN.", file=sys.stderr)
+        return 2
+    client = MaxClient(
+        settings.max_bot_token,
+        settings.max_chat_id or "",
+        timeout=settings.http_timeout_seconds,
+        proxy_url=settings.proxy_url,
+        api_base=settings.max_api_base,
+    )
+    try:
+        me = client.get_me()
+    except MaxError as exc:
+        print(f"Ошибка проверки MAX: {exc}", file=sys.stderr)
+        return 1
+
+    name = me.get("name") or me.get("first_name") or "Бот MAX"
+    username = me.get("username") or me.get("user_id") or ""
+    print(f"Бот MAX: {name} (@{username})" if username else f"Бот MAX: {name}")
+
+    try:
+        chats = client.discover_chats()
+    except MaxError:
+        chats = []
+    if chats:
+        print("Найденные в обновлениях чаты/каналы MAX:")
+        for chat in chats:
+            label = chat.get("title") or chat.get("type") or "чат"
+            print(f"  - chat_id={chat['chat_id']} ({label})")
+    if settings.max_chat_id:
+        print(f"Целевой MAX_CHAT_ID: {settings.max_chat_id}")
+    else:
+        print("MAX_CHAT_ID пока не задан — добавьте бота в канал MAX и укажите chat_id.")
+    return 0
+
+
 def _cmd_vk_auth_url(
     settings: Settings,
     storage: NewsStorage,
@@ -417,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         or args.seed
         or args.check_sources
         or args.check_vk
+        or args.check_max
         or args.vk_auth_url
         or args.vk_exchange is not None
     )
@@ -486,6 +542,10 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             storage.close()
 
+    if args.check_max:
+        storage.close()
+        return _cmd_check_max(settings)
+
     sources = load_sources(settings.sources_path)
     vk_token_getter = _build_vk_token_getter(settings, storage)
     fetcher = RSSFetcher(
@@ -505,7 +565,8 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
     vk = _build_vk_client(settings, storage) if (not args.dry_run and not args.seed) else None
-    bot = VoronezhNewsBot(settings, sources, storage, fetcher, telegram, vk)
+    max_client = _build_max_client(settings) if (not args.dry_run and not args.seed) else None
+    bot = VoronezhNewsBot(settings, sources, storage, fetcher, telegram, vk, max_client=max_client)
 
     try:
         if args.morning_brief:
@@ -547,8 +608,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
             vk_part = f", в_ВК={report.vk_posted}" if vk is not None else ""
+            max_part = f", в_MAX={report.max_posted}" if max_client is not None else ""
             print(
-                f"Готово: опубликовано={report.posted}{vk_part}, дублей={report.duplicates_skipped}, "
+                f"Готово: опубликовано={report.posted}{vk_part}{max_part}, дублей={report.duplicates_skipped}, "
                 f"отфильтровано={report.filtered_out}, маловажных={report.low_importance_skipped}, "
                 f"ошибок={len(report.errors)}"
             )

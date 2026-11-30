@@ -43,6 +43,7 @@ from .text_utils import (
     telegram_html_to_vk_text,
 )
 from .vk_client import VKClient, VKError
+from .max_client import MaxClient, MaxError
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,7 @@ class VoronezhNewsBot:
         fetcher: RSSFetcher,
         telegram: TelegramClient | None = None,
         vk: VKClient | None = None,
+        max_client: MaxClient | None = None,
     ) -> None:
         self.settings = settings
         self.sources = sources
@@ -107,6 +109,7 @@ class VoronezhNewsBot:
         self.fetcher = fetcher
         self.telegram = telegram
         self.vk = vk
+        self.max = max_client
 
     def _is_stale(self, item: NewsItem, now: datetime) -> bool:
         if item.published_at is None:
@@ -455,6 +458,32 @@ class VoronezhNewsBot:
                                 "Проверьте <code>VK_ACCESS_TOKEN</code> или права токена.",
                                 cooldown_hours=6,
                             )
+
+                if self.max is not None:
+                    try:
+                        max_mid = self.max.publish_news_item(
+                            item,
+                            send_images=self.settings.send_images,
+                            include_source=self.settings.include_source,
+                            include_timestamp=self.settings.include_timestamp,
+                            tz_name=self.settings.timezone,
+                            card_factory=card_factory,
+                        )
+                        report.max_posted += 1
+                        self._clear_alert("max_auth_err")
+                        logger.info("Опубликовано в MAX [%s]: %s (mid=%s)", item.source_name, item.title, max_mid)
+                    except MaxError as exc:
+                        max_err = f"Ошибка отправки в MAX '{item.title}': {exc}"
+                        report.errors.append(max_err)
+                        logger.error(max_err)
+                        if exc.code in {401, 403}:
+                            self._notify_admins(
+                                "max_auth_err",
+                                f"⚠️ <b>Проблема с публикацией в MAX (HTTP {exc.code})</b>\n\n"
+                                f"<code>{html.escape(str(exc)[:260])}</code>\n\n"
+                                "Проверьте <code>MAX_BOT_TOKEN</code> и права бота в канале.",
+                                cooldown_hours=6,
+                            )
             except TelegramError as exc:
                 err_msg = f"Ошибка отправки '{item.title}': {exc}"
                 report.errors.append(err_msg)
@@ -535,6 +564,33 @@ class VoronezhNewsBot:
                     cooldown_hours=6,
                 )
 
+    def _post_rubric_to_max(
+        self,
+        html_text: str,
+        label: str,
+        *,
+        photo_bytes: bytes | None = None,
+        filename: str = "card.jpg",
+    ) -> None:
+        if self.max is None:
+            return
+        try:
+            if photo_bytes is not None and hasattr(self.max, "send_photo_and_text"):
+                max_mid = self.max.send_photo_and_text(html_text, photo_bytes, filename)
+            else:
+                max_mid = self.max.send_message(html_text)
+            self._clear_alert("max_auth_err")
+            logger.info("%s опубликована в MAX (mid=%s)", label, max_mid)
+        except MaxError as exc:
+            logger.warning("Ошибка отправки в MAX (%s): %s", label, exc)
+            if exc.code in {401, 403}:
+                self._notify_admins(
+                    "max_auth_err",
+                    f"⚠️ <b>Проблема с публикацией в MAX ({html.escape(label)}, HTTP {exc.code})</b>\n\n"
+                    f"<code>{html.escape(str(exc)[:260])}</code>",
+                    cooldown_hours=6,
+                )
+
     def _send_telegram_rubric(
         self,
         text: str,
@@ -593,6 +649,7 @@ class VoronezhNewsBot:
         self.storage.set_state("last_morning_brief_date", today_str)
         logger.info("Опубликована утренняя сводка Воронежа (%s)", today_str)
         self._post_rubric_to_vk(text, "Утренняя сводка", photo_bytes=card_bytes, filename="morning_weather.jpg")
+        self._post_rubric_to_max(text, "Утренняя сводка", photo_bytes=card_bytes, filename="morning_weather.jpg")
         return text
 
     def send_evening_digest(
@@ -617,6 +674,7 @@ class VoronezhNewsBot:
         self.storage.set_state("last_evening_digest_date", today_str)
         logger.info("Опубликован вечерний дайджест Воронежа (%s)", today_str)
         self._post_rubric_to_vk(text, "Вечерний дайджест")
+        self._post_rubric_to_max(text, "Вечерний дайджест")
         return text
 
     def send_holiday_post(
@@ -644,6 +702,12 @@ class VoronezhNewsBot:
         self.storage.set_state("last_holiday_post_date", today_str)
         logger.info("Опубликовано поздравление с праздником '%s' (%s)", holiday.name, today_str)
         self._post_rubric_to_vk(
+            text,
+            f"Праздник: {holiday.name}",
+            photo_bytes=card_bytes,
+            filename="holiday_card.jpg",
+        )
+        self._post_rubric_to_max(
             text,
             f"Праздник: {holiday.name}",
             photo_bytes=card_bytes,
@@ -698,6 +762,7 @@ class VoronezhNewsBot:
             "seeded_skipped": report.seeded_skipped,
             "posted": report.posted,
             "vk_posted": report.vk_posted,
+            "max_posted": report.max_posted,
             "paused": report.paused,
             "quiet_hours": report.quiet_hours,
         }
@@ -924,6 +989,7 @@ class VoronezhNewsBot:
                 pass
 
         self._post_rubric_to_vk(post_html, f"Предложка #{sub_id}", photo_bytes=photo_bytes, filename=filename)
+        self._post_rubric_to_max(post_html, f"Предложка #{sub_id}", photo_bytes=photo_bytes, filename=filename)
         return f"approved:{sub_id}"
 
     def process_pending_updates(self, *, max_batches: int = 5) -> int:

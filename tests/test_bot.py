@@ -673,7 +673,7 @@ class BotWorkflowTests(unittest.TestCase):
         class _EnrichingDuplicateFetcher(_FakeFetcher):
             def enrich_summary(self, item: NewsItem) -> None:
                 if item.guid == "vague-outage":
-                    item.summary = (
+                    item.full_text = (
                         "Специалисты ограничили подачу отопления на ул. Остужева, 10, 12 до вечера."
                     )
 
@@ -714,7 +714,7 @@ class BotWorkflowTests(unittest.TestCase):
             url="https://voronezh.rirenergy.ru/news/vague",
             canonical_url="https://voronezh.rirenergy.ru/news/vague",
             guid="vague-outage",
-            summary="",
+            summary="Ограничения связаны с плановыми работами.",
             published_at=now - timedelta(minutes=15),
         )
         buran_reworded = NewsItem(

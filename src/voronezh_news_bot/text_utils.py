@@ -43,9 +43,17 @@ _DEDUP_STOPWORDS = frozenset({
     "пока", "лишь", "только", "очень", "снова", "опять", "часть", "частично",
     "несколько", "много", "ряде", "один", "одна", "одно",
     "область", "области", "областной", "областного", "областном", "областная",
-    "район", "районе", "районы", "районов",
-    "город", "городе", "города", "городской", "городского", "городском",
+    "район", "районе", "района", "району", "районы", "районов",
+    "город", "городе", "города", "городу", "городом", "городам", "городов",
+    "городской", "городского", "городском",
+    "стране", "страны", "страну", "россии", "россия",
     "горожан", "горожане", "горожанам", "жители", "жителей", "жителям", "житель",
+    "одном", "одной", "масштабное", "масштабный", "числе", "связаны", "связана",
+    "проведут", "пройдет", "прошел", "прошла", "устроил", "устроила", "устроили",
+    "попадут", "попали", "попасть", "введет", "введут", "ввели",
+    "вошел", "вошла", "вошли", "коснутся", "касается",
+    "известный", "известная", "известные", "почетный", "почетная", "вине",
+    "предупреждаем", "внимание", "итоги", "неделю", "недели",
     "фото", "видео", "рассказали", "рассказал", "рассказала", "рассказывают",
     "сообщили", "сообщил", "сообщила", "сообщают", "предупредили", "предупредил",
     "предупредила", "предупреждают", "заявили", "заявил", "заявила",
@@ -455,7 +463,11 @@ _RU_INFLECTION_ENDINGS: tuple[str, ...] = (
     "ть", "ся", "сь", "а", "я", "о", "е", "у", "ю", "ы", "и", "ь",
 )
 
-_RE_DEDUP_LEFT_WITHOUT = re.compile(r"\bостал\w*\s+без\b")
+_RE_DEDUP_LEFT_WITHOUT = re.compile(r"\b(?:остал\w*|остан\w*)\s+без\b")
+_RE_DEDUP_LEADING_WITHOUT = re.compile(
+    r"\bбез\s+(?=(?:холодн\w*\s+|горяч\w*\s+|питьев\w*\s+)?"
+    r"(?:тепл\w*|отоплен\w*|вод\w*|свет\w*|газ\w*|электричеств\w*))"
+)
 _RE_DEDUP_DEPRIVED = re.compile(
     r"\bлишил\w*\b(?=\s+(?:холодн\w*\s+|горяч\w*\s+|питьев\w*\s+)?"
     r"(?:тепл\w*|отоплен\w*|вод\w*|свет\w*|газ\w*|электричеств\w*))"
@@ -468,14 +480,29 @@ _RE_DEDUP_GVS = re.compile(r"\bгвс\b")
 _RE_DEDUP_HVS = re.compile(r"\bхвс\b")
 _RE_DEDUP_HEAT_SUPPLY = re.compile(r"\bтеплоснабжен\w*\b")
 _RE_DEDUP_WATER_SUPPLY = re.compile(r"\bводоснабжен\w*\b")
-_RE_DEDUP_LOSS = re.compile(r"\b(?:уступ\w*|проигр\w*|потерпел\w*\s+поражен\w*)\b")
+_RE_DEDUP_THOUSAND = re.compile(r"\b(?:тысяч\w*|тыс\.?)")
+_RE_DEDUP_RAIL = re.compile(r"\b(?:ржд|железнодорож\w*|поезд\w*)\b")
+_NUMWORD_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bтре(?:х|мя|м)\b|\bтрет(?:ий|ья|ье|им|ьем|ьи)\b"), "3"),
+    (re.compile(r"\bчетыр\w*\b|\bчетверт\w*\b"), "4"),
+    (re.compile(r"\bпят(?:ь|и|ью|ер\w*|ый|ая|ое|ого|ому|ым|ом)\b"), "5"),
+    (re.compile(r"\bшест(?:ь|и|ью|ер\w*|ой|ая|ое|ого|ому|ым|ом)\b"), "6"),
+    (re.compile(r"\bсем(?:ь|и|ью|ер\w*)\b|\bседьм\w*\b"), "7"),
+    (re.compile(r"\bвосем\w*\b|\bвосьм\w*\b"), "8"),
+    (re.compile(r"\bдевят\w*\b"), "9"),
+    (re.compile(r"\bдесят\w*\b"), "10"),
+)
+_RE_DEDUP_LOSS = re.compile(
+    r"\b(?:уступ\w*|проигр\w*|потерпел\w*\s+поражен\w*|"
+    r"не\s+удалось\s+(?:превзойт\w*|побед\w*|обыгра\w*|одол\w*))\b"
+)
 _RE_DEDUP_WIN = re.compile(r"\b(?:обыгр\w*|выигр\w*|разгром\w*)\b")
 _RE_DEDUP_TRAFFIC_CTX = re.compile(r"\b(?:движен\w*|проезд\w*|парковк\w*|мост\w*|перекрест\w*)\b")
 _RE_DEDUP_TRAFFIC_ACT = re.compile(
     r"\b(?:перекро\w*|перекрыт\w*|перекрыв\w*|закро\w*|закрыт\w*|запрет\w*|огранич\w*)\b"
 )
 _RE_DEDUP_FIRE = re.compile(r"\b(?:возгоран\w*|загорел\w*|горит|горят|вспыхнул\w*)\b")
-_RE_DEDUP_DEATH = re.compile(r"\b(?:скончал\w*|умер\w*|погиб\w*)\b")
+_RE_DEDUP_DEATH = re.compile(r"\b(?:скончал\w*|умер\w*|погиб\w*|уш[её]л\s+из\s+жизни)\b")
 _RE_DEDUP_ICE = re.compile(r"\b(?:льда|льду|льдом)\b")
 
 _RE_CALENDAR_DATE = re.compile(
@@ -491,10 +518,28 @@ _RE_RESTORE_ACTION = re.compile(
 )
 _RE_OUTAGE_ACTION = re.compile(
     r"\b(?:отключ\w*|без\s+(?:холодн\w*\s+|горяч\w*\s+)?(?:воды|тепла|света|отопления|газа)|"
-    r"осталис\w*\s+без|прорыв\w*|порыв\w*|"
+    r"остал\w*\s+без|остан\w*\s+без|прорыв\w*|порыв\w*|"
     r"огранич\w*[^.!?\n]{0,25}?(?:подач\w*|водоснабж\w*|теплоснабж\w*|отоплен\w*|вод\w*|тепл\w*)|"
-    r"подач\w*[^.!?\n]{0,25}?огранич\w*)\b"
+    r"(?:подач\w*|водоснабж\w*|теплоснабж\w*|отоплен\w*|электроснабж\w*)[^.!?\n]{0,25}?огранич\w*)\b"
 )
+_RE_DISTRICT_NAME = re.compile(
+    r"\b(коминтернов\w*|левобереж\w*|железнодорож\w*|ленинск\w*|советск\w*|центральн\w*)\s+район\w*"
+    r"|\bв\s+(центре)\s+воронеж"
+)
+_RE_RESOURCE_WATER = re.compile(r"\b(?:вод[аеуы]|водоснабж\w*|хвс|гвс)\b")
+_RE_RESOURCE_HEAT = re.compile(r"\b(?:отоплен\w*|теплоснабж\w*|тепл[аоуе]|батаре\w*)\b")
+_RE_RESOURCE_POWER = re.compile(r"\b(?:свет[ау]?|электричеств\w*|электроэнерг\w*)\b")
+_RE_RESOURCE_GAS = re.compile(r"\b(?:газ[ау]?|газоснабж\w*)\b")
+_RE_PERSON_PAIR = re.compile(r"(?=(\b[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ][а-яё]{3,}\b))")
+_RE_DEDUP_FEE = re.compile(r"\b(?:удержан\w*|комисси\w*)\b")
+_NON_PERSON_STEMS = frozenset({
+    "ворон", "росс", "госуд", "облас", "город", "район", "совет", "центр",
+    "моско", "ленин", "почет", "заслу", "медиц", "наук", "докто", "профе",
+    "униве", "извес", "минис", "федер", "едино", "прав", "алекс",
+})
+_RE_TRAFFIC_JAM = re.compile(r"\b(?:пробк\w*|затор\w*)\b")
+_RE_TRAFFIC_JAM_CONTEXT = re.compile(r"\b(?:сков\w*|тянут\w*|балл\w*|утр\w*|вечер\w*|километр\w*|парализ\w*)\b")
+_RE_DURATION_HOURS = re.compile(r"\b(\d{1,2})\s+час(?:а|ов)?\b")
 _RE_STADIUM_TEAM = re.compile(
     r"\bстадион\w*\s+(?:«|\"|')?(?:факел|буран)\w*(?:»|\"|')?"
 )
@@ -520,12 +565,17 @@ def _ru_stem(word: str) -> str:
 
 def _normalize_dedup_phrases(folded: str) -> str:
     text = _RE_DEDUP_LEFT_WITHOUT.sub(" отключ ", folded)
+    text = _RE_DEDUP_LEADING_WITHOUT.sub(" отключ ", text)
     text = _RE_DEDUP_DEPRIVED.sub(" отключ ", text)
     text = _RE_DEDUP_HEAT_NOUN.sub(r"\1 отопление", text)
     text = _RE_DEDUP_GVS.sub(" горячая вода ", text)
     text = _RE_DEDUP_HVS.sub(" холодная вода ", text)
     text = _RE_DEDUP_HEAT_SUPPLY.sub(" отопление ", text)
     text = _RE_DEDUP_WATER_SUPPLY.sub(" вода ", text)
+    text = _RE_DEDUP_THOUSAND.sub(" тыс ", text)
+    text = _RE_DEDUP_RAIL.sub(" ждпоезд ", text)
+    for num_pat, num_val in _NUMWORD_REPLACEMENTS:
+        text = num_pat.sub(f" {num_val} ", text)
     text = _RE_DEDUP_LOSS.sub(" проиграл ", text)
     text = _RE_DEDUP_WIN.sub(" победа ", text)
     if _RE_DEDUP_TRAFFIC_CTX.search(text):
@@ -533,6 +583,7 @@ def _normalize_dedup_phrases(folded: str) -> str:
     text = _RE_DEDUP_FIRE.sub(" пожар ", text)
     text = _RE_DEDUP_DEATH.sub(" погиб ", text)
     text = _RE_DEDUP_ICE.sub(" лед ", text)
+    text = _RE_DEDUP_FEE.sub(" сбор ", text)
     return text
 
 
@@ -542,7 +593,7 @@ def tokenize_for_dedup(title: str) -> set[str]:
     tokens: set[str] = set()
     for word in _RE_WORD.findall(folded):
         if word.isdigit():
-            if len(word) >= 2:
+            if len(word) >= 2 or word in {"3", "4", "5", "6", "7", "8", "9"}:
                 tokens.add(word)
             continue
         if len(word) < 3 or word in _DEDUP_STOPWORDS:
@@ -599,8 +650,13 @@ def _within_hours(time_a: datetime | None, time_b: datetime | None, max_hours: f
     return abs((dt_a - dt_b).total_seconds()) <= max_hours * 3600.0
 
 
-def _dedup_lead(summary: str, full_text: str = "", max_chars: int = 320) -> str:
-    raw = (summary or full_text or "").strip()
+def _dedup_lead(summary: str, full_text: str = "", max_chars: int = 700) -> str:
+    sum_part = summary.strip()
+    full_part = full_text.strip()
+    if sum_part and full_part and full_part != sum_part and full_part not in sum_part:
+        raw = f"{sum_part}\n{full_part}"
+    else:
+        raw = sum_part or full_part
     if not raw:
         return ""
     return clean_media_boilerplate(raw)[:max_chars]
@@ -721,6 +777,121 @@ def _same_weekend_forecast(
     return len(tokens_ta & tokens_tb) >= 2
 
 
+def _extract_districts(folded_text: str) -> set[str]:
+    found: set[str] = set()
+    for m in _RE_DISTRICT_NAME.finditer(folded_text):
+        raw = (m.group(1) or m.group(2) or "").strip()
+        if raw:
+            found.add(raw[:5])
+    return found
+
+
+def _extract_person_pairs(raw_text: str) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for m in _RE_PERSON_PAIR.finditer(raw_text):
+        w1, w2 = m.group(1).split(None, 1)
+        s1 = _ru_stem(_fold_yo(w1))
+        s2 = _ru_stem(_fold_yo(w2))
+        if s1 in _NON_PERSON_STEMS or s2 in _NON_PERSON_STEMS:
+            continue
+        pairs.add((s1, s2))
+    return pairs
+
+
+def _conflicting_body_anchors(body_a: str, body_b: str) -> bool:
+    """Возвращает True, если тела новостей явно говорят о разных районах, людях или длительности."""
+    folded_a = _fold_yo(body_a)
+    folded_b = _fold_yo(body_b)
+
+    dist_a = _extract_districts(folded_a)
+    dist_b = _extract_districts(folded_b)
+    if dist_a and dist_b and dist_a.isdisjoint(dist_b):
+        return True
+
+    if _RE_DEDUP_DEATH.search(folded_a) and _RE_DEDUP_DEATH.search(folded_b):
+        p_a = _extract_person_pairs(body_a)
+        p_b = _extract_person_pairs(body_b)
+        if p_a and p_b and p_a.isdisjoint(p_b):
+            return True
+
+    norm_a = _normalize_dedup_phrases(folded_a)
+    norm_b = _normalize_dedup_phrases(folded_b)
+    hrs_a = {m.group(1) for m in _RE_DURATION_HOURS.finditer(norm_a)}
+    hrs_b = {m.group(1) for m in _RE_DURATION_HOURS.finditer(norm_b)}
+    if hrs_a and hrs_b and hrs_a.isdisjoint(hrs_b):
+        return True
+
+    return False
+
+
+def _same_district_outage(
+    body_a: str,
+    body_b: str,
+    *,
+    time_a: datetime | None,
+    time_b: datetime | None,
+) -> bool:
+    if not _within_hours(time_a, time_b, 36.0):
+        return False
+    folded_a = _fold_yo(body_a)
+    folded_b = _fold_yo(body_b)
+    if not (_RE_OUTAGE_ACTION.search(folded_a) and _RE_OUTAGE_ACTION.search(folded_b)):
+        return False
+
+    def _resources(txt: str) -> set[str]:
+        res: set[str] = set()
+        if _RE_RESOURCE_WATER.search(txt):
+            res.add("water")
+        if _RE_RESOURCE_HEAT.search(txt):
+            res.add("heat")
+        if _RE_RESOURCE_POWER.search(txt):
+            res.add("power")
+        if _RE_RESOURCE_GAS.search(txt):
+            res.add("gas")
+        return res
+
+    dist_a = _extract_districts(folded_a)
+    dist_b = _extract_districts(folded_b)
+    if not (dist_a & dist_b):
+        return False
+    return bool(_resources(folded_a) & _resources(folded_b))
+
+
+def _same_person_death(
+    body_a: str,
+    body_b: str,
+    *,
+    time_a: datetime | None,
+    time_b: datetime | None,
+) -> bool:
+    if not _within_hours(time_a, time_b, 72.0):
+        return False
+    folded_a = _fold_yo(body_a)
+    folded_b = _fold_yo(body_b)
+    if not (_RE_DEDUP_DEATH.search(folded_a) and _RE_DEDUP_DEATH.search(folded_b)):
+        return False
+    return bool(_extract_person_pairs(body_a) & _extract_person_pairs(body_b))
+
+
+def _same_traffic_jam(
+    body_a: str,
+    body_b: str,
+    *,
+    time_a: datetime | None,
+    time_b: datetime | None,
+) -> bool:
+    if not _within_hours(time_a, time_b, 12.0):
+        return False
+    folded_a = _fold_yo(body_a)
+    folded_b = _fold_yo(body_b)
+    return bool(
+        _RE_TRAFFIC_JAM.search(folded_a)
+        and _RE_TRAFFIC_JAM.search(folded_b)
+        and _RE_TRAFFIC_JAM_CONTEXT.search(folded_a)
+        and _RE_TRAFFIC_JAM_CONTEXT.search(folded_b)
+    )
+
+
 def items_are_similar(
     title_a: str,
     summary_a: str = "",
@@ -736,15 +907,16 @@ def items_are_similar(
     """Многоуровневая проверка дублирования двух новостей по заголовкам, анонсам и ключевым деталям."""
     if threshold >= 1.0:
         return False
-    if titles_are_similar(title_a, title_b, threshold=threshold):
-        return True
-    if _has_conflicting_anchors(title_a, title_b):
-        return False
 
-    lead_a = _dedup_lead(summary_a, full_text_a)
-    lead_b = _dedup_lead(summary_b, full_text_b)
+    lead_a = _dedup_lead(summary_a, full_text_a, max_chars=700)
+    lead_b = _dedup_lead(summary_b, full_text_b, max_chars=700)
     body_a = f"{title_a}\n{lead_a}".strip()
     body_b = f"{title_b}\n{lead_b}".strip()
+
+    if _has_conflicting_anchors(title_a, title_b) or _conflicting_body_anchors(body_a, body_b):
+        return False
+    if titles_are_similar(title_a, title_b, threshold=threshold):
+        return True
 
     if _same_sports_match(body_a, body_b, time_a=time_a, time_b=time_b):
         return True
@@ -755,15 +927,22 @@ def items_are_similar(
     tokens_tb = tokenize_for_dedup(title_b)
     if _same_weekend_forecast(title_a, title_b, tokens_ta, tokens_tb, time_a=time_a, time_b=time_b):
         return True
+    if _same_person_death(body_a, body_b, time_a=time_a, time_b=time_b):
+        return True
+    if _same_traffic_jam(body_a, body_b, time_a=time_a, time_b=time_b):
+        return True
 
     streets_a = _street_name_keys(body_a)
     streets_b = _street_name_keys(body_b)
     shared_streets = bool(streets_a & streets_b)
-    if shared_streets and _within_hours(time_a, time_b, 36.0):
-        if _event_categories(body_a) & _event_categories(body_b):
-            return True
+    shared_cats = _event_categories(body_a) & _event_categories(body_b)
+    if shared_streets and _within_hours(time_a, time_b, 36.0) and shared_cats:
+        return True
     if streets_a and streets_b and not shared_streets:
         return False
+
+    if _same_district_outage(body_a, body_b, time_a=time_a, time_b=time_b):
+        return True
 
     if not lead_a and not lead_b:
         return False
@@ -771,6 +950,8 @@ def items_are_similar(
     tokens_la = tokenize_for_dedup(body_a)
     tokens_lb = tokenize_for_dedup(body_b)
     title_shared = len(tokens_ta & tokens_tb)
+    has_generic_title = min(len(tokens_ta), len(tokens_tb)) <= 3 and bool(shared_cats)
+    anchor_ok = title_shared >= 1 or shared_streets or has_generic_title
 
     cover_ratio = max(threshold + 0.13, 0.75)
     if tokens_ta and tokens_lb and len(tokens_ta) >= 3 and (title_shared >= 1 or shared_streets):
@@ -780,7 +961,7 @@ def items_are_similar(
         if (len(tokens_tb & tokens_la) / len(tokens_tb)) >= cover_ratio:
             return True
 
-    if len(tokens_la) >= 5 and len(tokens_lb) >= 5 and (title_shared >= 1 or shared_streets):
+    if len(tokens_la) >= 5 and len(tokens_lb) >= 5 and anchor_ok:
         inter = len(tokens_la & tokens_lb)
         if inter >= 4:
             jaccard = inter / len(tokens_la | tokens_lb)

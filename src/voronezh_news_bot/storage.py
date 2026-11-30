@@ -204,7 +204,12 @@ class NewsStorage:
         """Сохраняет новость в БД и обновляет счётчик источника при публикации."""
         now_iso = datetime.now(timezone.utc).isoformat()
         pub_iso = item.published_at.isoformat() if item.published_at else None
-        summary_text = (item.summary or item.full_text or "").strip()[:600]
+        sum_part = (item.summary or "").strip()
+        full_part = (item.full_text or "").strip()
+        if sum_part and full_part and full_part != sum_part and full_part not in sum_part:
+            summary_text = f"{sum_part}\n{full_part}"[:1200]
+        else:
+            summary_text = (sum_part or full_part)[:1200]
         with self._lock:
             self._conn.execute(
                 """

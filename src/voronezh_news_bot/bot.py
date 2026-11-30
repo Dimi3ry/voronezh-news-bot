@@ -359,7 +359,7 @@ class VoronezhNewsBot:
                 break
 
             item = publish_queue.pop(0)
-            had_body = bool(item.summary.strip() or item.full_text.strip())
+            prev_body_len = len(item.summary.strip()) + len(item.full_text.strip())
             if hasattr(self.fetcher, "enrich_summary") and (
                 not item.summary.strip()
                 or (
@@ -369,7 +369,7 @@ class VoronezhNewsBot:
             ):
                 self.fetcher.enrich_summary(item)
 
-            has_new_body = (not had_body and bool(item.summary.strip() or item.full_text.strip()))
+            has_new_body = (len(item.summary.strip()) + len(item.full_text.strip())) > prev_body_len
             if (has_new_body or posted_or_attempted > 0) and _matches_recent_posted(
                 item,
                 recent_posted,

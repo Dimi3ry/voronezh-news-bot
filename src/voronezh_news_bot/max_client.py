@@ -1,4 +1,4 @@
-"""Клиент MAX Bot API (platform-api2.max.ru) для публикации новостей и карточек в канал MAX."""
+"""Клиент MAX Bot API (platform-api.max.ru) для публикации новостей и карточек в канал MAX."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from .text_utils import format_telegram_post, truncate_text
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_API_BASE = "https://platform-api2.max.ru"
+DEFAULT_MAX_API_BASE = "https://platform-api.max.ru"
 _MAX_TEXT_LIMIT = 4000
 _RE_BLOCKQUOTE_TAG = re.compile(r"</?blockquote>", re.IGNORECASE)
 
@@ -158,6 +158,14 @@ class MaxClient:
     def get_me(self) -> dict[str, Any]:
         """Возвращает профиль бота в MAX для проверки токена."""
         res = self._request("GET", "/me")
+        return dict(res) if isinstance(res, dict) else {}
+
+    def get_chat(self, chat_id: str | int | None = None) -> dict[str, Any]:
+        """Возвращает информацию о канале/чате MAX по его chat_id."""
+        target = str(chat_id if chat_id is not None else self.chat_id).strip()
+        if not target:
+            raise MaxError("Не задан MAX_CHAT_ID")
+        res = self._request("GET", f"/chats/{target}")
         return dict(res) if isinstance(res, dict) else {}
 
     def discover_chats(self, *, limit: int = 100) -> list[dict[str, str]]:

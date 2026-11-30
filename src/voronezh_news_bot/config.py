@@ -253,7 +253,7 @@ class Settings:
     vk_redirect_uri: str = "https://oauth.vk.com/blank.html"
     max_bot_token: str | None = None
     max_chat_id: str | None = None
-    max_api_base: str = "https://platform-api2.max.ru"
+    max_api_base: str = "https://platform-api.max.ru"
     poll_interval_seconds: int = 600
     voronezh_scope: str = "city"
     min_importance_score: int = 2
@@ -347,8 +347,8 @@ def load_settings(
         or "https://oauth.vk.com/blank.html",
         max_bot_token=os.environ.get("MAX_BOT_TOKEN", "").strip() or None,
         max_chat_id=os.environ.get("MAX_CHAT_ID", "").strip() or None,
-        max_api_base=os.environ.get("MAX_API_BASE", "https://platform-api2.max.ru").strip()
-        or "https://platform-api2.max.ru",
+        max_api_base=os.environ.get("MAX_API_BASE", "https://platform-api.max.ru").strip()
+        or "https://platform-api.max.ru",
         poll_interval_seconds=poll_interval,
         voronezh_scope=scope,
         min_importance_score=max(0, int(os.environ.get("MIN_IMPORTANCE_SCORE", "2"))),

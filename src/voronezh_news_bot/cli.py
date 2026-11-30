@@ -321,7 +321,14 @@ def _cmd_check_max(settings: Settings) -> int:
             label = chat.get("title") or chat.get("type") or "чат"
             print(f"  - chat_id={chat['chat_id']} ({label})")
     if settings.max_chat_id:
-        print(f"Целевой MAX_CHAT_ID: {settings.max_chat_id}")
+        try:
+            chat_info = client.get_chat(settings.max_chat_id)
+            c_title = chat_info.get("title") or settings.max_chat_id
+            c_type = chat_info.get("type") or "chat"
+            print(f"Канал/чат MAX: {c_title} (chat_id={settings.max_chat_id}, type={c_type})")
+        except MaxError as exc:
+            print(f"Ошибка доступа к MAX_CHAT_ID={settings.max_chat_id}: {exc}", file=sys.stderr)
+            return 1
     else:
         print("MAX_CHAT_ID пока не задан — добавьте бота в канал MAX и укажите chat_id.")
     return 0

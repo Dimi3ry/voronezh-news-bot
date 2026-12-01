@@ -235,7 +235,7 @@ class TelegramClient:
         item: NewsItem,
         *,
         send_images: bool = True,
-        include_source: bool = False,
+        include_source: bool = True,
         include_timestamp: bool = False,
         disable_notification: bool = False,
         tz_name: str = "Europe/Moscow",

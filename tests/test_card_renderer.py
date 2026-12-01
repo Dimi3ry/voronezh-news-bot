@@ -36,11 +36,14 @@ class _ImgSession:
 
 
 class CardRendererTests(unittest.TestCase):
-    def test_bundled_montserrat_and_golos_fonts_exist_and_load(self) -> None:
+    def test_bundled_serif_and_sans_fonts_exist_and_load(self) -> None:
+        self.assertTrue((_BUNDLED_FONTS_DIR / "PTSerif-Bold.ttf").is_file())
         self.assertTrue((_BUNDLED_FONTS_DIR / "Montserrat-Bold.ttf").is_file())
         self.assertTrue((_BUNDLED_FONTS_DIR / "GolosText-Regular.ttf").is_file())
-        bold_font = _load_font(28, bold=True)
+        serif_font = _load_font(28, bold=True, serif=True)
+        bold_font = _load_font(24, bold=True)
         reg_font = _load_font(24, bold=False)
+        self.assertEqual(Path(serif_font.path).name, "PTSerif-Bold.ttf")
         self.assertEqual(Path(bold_font.path).name, "Montserrat-Bold.ttf")
         self.assertEqual(Path(reg_font.path).name, "GolosText-Regular.ttf")
 
@@ -54,9 +57,9 @@ class CardRendererTests(unittest.TestCase):
         assert badged is not None
         with Image.open(io.BytesIO(badged)) as out_img:
             self.assertEqual(out_img.size, (800, 500))
-            # Верхний правый угол стал темнее за счёт бордового бейджа (107, 15, 26)
+            # Верхний правый угол стал тёмно-синим (#0F3460) за счёт бейджа «ЧЕСТНО | ВРН»
             top_right_px = out_img.getpixel((740, 35))
-            self.assertLess(top_right_px[1], 150)
+            self.assertGreater(top_right_px[2], top_right_px[0] + 30)
 
         tiny_buf = io.BytesIO()
         Image.new("RGB", (160, 120), color=(200, 200, 200)).save(tiny_buf, format="JPEG")
@@ -77,12 +80,12 @@ class CardRendererTests(unittest.TestCase):
         with Image.open(io.BytesIO(data)) as img:
             self.assertEqual(img.size, (900, 600))
             crop = img.crop((700, 15, 890, 65))
-            burgundy_count = sum(
+            navy_count = sum(
                 count
                 for count, px in (crop.getcolors(maxcolors=50000) or [])
-                if px[0] > px[1] + 40 and px[1] < 120
+                if px[2] > px[0] + 30 and px[0] < 80
             )
-            self.assertGreater(burgundy_count, 50)
+            self.assertGreater(navy_count, 50)
 
     def test_render_news_card_strips_editorial_boilerplate(self) -> None:
         item = NewsItem(

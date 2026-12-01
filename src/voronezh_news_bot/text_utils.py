@@ -133,29 +133,34 @@ _OBLAST_ONLY_MARKERS = (
 # (ключевые основы, эмодзи, человекочитаемый хэштег/бейдж темы)
 _TOPIC_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (
+        ("опроверж", "фейк", "вброс", "неподтвержд", "непроверен", "осторожн", "гололед", "шторм"),
+        "⚠️",
+        "Предупреждение",
+    ),
+    (
         ("происшеств", "чп", "криминал", "пожар", "взрыв", "обруш", "эвакуац", "мчс", "пропав", "погиб"),
         "🚨",
         "Происшествия",
     ),
+    (("дтп", "авар", "столкнов", "гибдд", "сбил", "врезал"), "🚨", "ДТП"),
+    (("перекро", "перекрыт", "проезд", "движен", "светофор", "дорог", "мост", "разметк"), "🚨", "Дороги"),
     (
         ("жкх", "отоплен", "водоснаб", "котельн", "теплосет", "тепло", "без воды", "без света", "отключ", "рвк"),
-        "🏠",
+        "🏙",
         "ЖКХ",
     ),
-    (("дтп", "авар", "столкнов", "гибдд", "сбил", "врезал"), "🚗", "ДТП"),
-    (("транспорт", "автобус", "маршрут", "трамва", "троллейбус", "вокзал", "электрич", "поезд"), "🚌", "Транспорт"),
-    (("перекро", "перекрыт", "проезд", "движен", "светофор", "дорог", "мост", "разметк"), "🚦", "Дороги"),
-    (("хоккей", "буран"), "🏒", "Спорт"),
-    (("спорт", "футбол", "факел", "матч", "турнир", "чемпион"), "⚽", "Спорт"),
-    (("бизнес", "экономик", "финанс", "инвестиц", "завод", "предприят", "цен"), "💼", "Экономика"),
-    (("недвижим", "строит", "застрой", "ипотек", "дом"), "🏗", "Строительство"),
-    (("благоустр", "парк", "сквер", "набережн", "озелен"), "🌳", "Благоустройство"),
-    (("власт", "политик", "мэр", "губернатор", "дума", "правительств", "бюджет", "прокуратур", "суд"), "🏛", "Власть"),
-    (("культур", "театр", "выставк", "концерт", "фестивал", "музе", "праздн"), "🎭", "Культура"),
-    (("образован", "школ", "университ", "вгу", "вгту", "вгму", "студент", "ученик"), "🎓", "Образование"),
-    (("медицин", "здоров", "больниц", "поликлиник", "врач", "орви", "грипп"), "🏥", "Медицина"),
-    (("погод", "мороз", "снег", "гололед", "дожд", "ветер", "шторм", "температур"), "🌦", "Погода"),
-    (("эколог", "водохранилищ", "природ", "лес"), "🌿", "Экология"),
+    (("транспорт", "автобус", "маршрут", "трамва", "троллейбус", "вокзал", "электрич", "поезд"), "🏙", "Транспорт"),
+    (("хоккей", "буран", "спорт", "футбол", "факел", "матч", "турнир", "чемпион"), "🏙", "Спорт"),
+    (("бизнес", "экономик", "финанс", "инвестиц", "завод", "предприят", "цен"), "🏙", "Экономика"),
+    (("недвижим", "строит", "застрой", "ипотек", "дом"), "🏙", "Строительство"),
+    (("благоустр", "парк", "сквер", "набережн", "озелен"), "🏙", "Благоустройство"),
+    (("власт", "политик", "мэр", "губернатор", "дума", "правительств", "бюджет", "прокуратур", "суд"), "📰", "Власть"),
+    (("культур", "театр", "выставк", "концерт", "фестивал", "музе", "праздн"), "🏙", "Культура"),
+    (("образован", "школ", "университ", "вгу", "вгту", "вгму", "студент", "ученик"), "🏙", "Образование"),
+    (("медицин", "здоров", "больниц", "поликлиник", "врач", "орви", "грипп"), "🏙", "Медицина"),
+    (("погод", "мороз", "снег", "дожд", "ветер", "температур"), "🏙", "Погода"),
+    (("эколог", "водохранилищ", "природ", "лес"), "🏙", "Экология"),
+    (("открыл", "запустил", "восстановил", "возобновил", "подтвердил", "подтвержден"), "✅", "Подтверждено"),
     (("город", "обществ", "воронеж"), "🏙", "Город"),
 )
 
@@ -1440,7 +1445,7 @@ def _prepare_summary_and_addresses(
     address_budget: int,
 ) -> tuple[str, str]:
     summary_clean = item.summary.strip()
-    if not include_source and summary_clean:
+    if summary_clean:
         summary_clean = clean_media_boilerplate(summary_clean)
     summary_clean = _strip_leading_title_duplicate(summary_clean, raw_title)
 
@@ -1513,12 +1518,12 @@ def format_telegram_post(
     *,
     max_length: int = 1024,
     tz_name: str = "Europe/Moscow",
-    include_source: bool = False,
+    include_source: bool = True,
     include_timestamp: bool = False,
     social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:
-    """Формирует HTML-сообщение для Telegram в рамках лимита символов."""
-    emoji = _pick_emoji(item.categories, item.title, item.summary)
+    """Формирует HTML-сообщение для Telegram в стандарте «ЧЕСТНО | ВРН»."""
+    emoji = "🚨" if item.is_urgent else _pick_emoji(item.categories, item.title, item.summary)
 
     time_only = ""
     if include_timestamp and item.published_at is not None:
@@ -1539,16 +1544,19 @@ def format_telegram_post(
     if include_source:
         escaped_source = html.escape(item.source_name, quote=False)
         escaped_url = html.escape(item.url, quote=True)
-        time_suffix = f" • {time_only}" if time_only else ""
-        source_line = f'🗞 <a href="{escaped_url}">{escaped_source}</a>{html.escape(time_suffix, quote=False)}'
-        footer_parts = [part for part in (tags_line, source_line) if part]
+        time_suffix = f" · {time_only}" if time_only else ""
+        source_line = (
+            f'Источник: <a href="{escaped_url}">{escaped_source}</a>'
+            f"{html.escape(time_suffix, quote=False)}"
+        )
+        footer_parts = [part for part in (source_line, tags_line) if part]
     else:
         if tags_line and time_only:
-            footer_parts = [f"{tags_line} • {html.escape(time_only, quote=False)}"]
+            footer_parts = [f"{tags_line} · {html.escape(time_only, quote=False)}"]
         elif tags_line:
             footer_parts = [tags_line]
         elif time_only:
-            footer_parts = [f"🕒 {html.escape(time_only, quote=False)}"]
+            footer_parts = [html.escape(time_only, quote=False)]
         else:
             footer_parts = []
 
@@ -1561,26 +1569,16 @@ def format_telegram_post(
     def _join_sections(*parts: str) -> str:
         return "\n\n".join(part for part in parts if part)
 
-    # Сначала формируем заголовок (очищенный от штампов и при необходимости с плашкой ⚡️ СРОЧНО)
     raw_title = clean_editorial_title(item.title) or item.title.strip()
-    if item.is_urgent:
-        prefix = "⚡️ <b>СРОЧНО • "
-        header = f"{prefix}{html.escape(raw_title, quote=False)}</b>"
-        min_overhead = len(f"{prefix}</b>")
-    else:
-        header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
-        min_overhead = len(f"{emoji} <b></b>")
+    header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
+    min_overhead = len(f"{emoji} <b></b>")
 
-    # Если заголовок + подвал не помещаются в лимит, подрезаем заголовок до экранирования
     footer_sep = f"\n\n{footer}" if footer else ""
     min_overhead += len(footer_sep)
     if len(_join_sections(header, footer)) > max_length:
         avail_title = max(20, max_length - min_overhead - 16)
         raw_title = truncate_text(raw_title, avail_title)
-        if item.is_urgent:
-            header = f"⚡️ <b>СРОЧНО • {html.escape(raw_title, quote=False)}</b>"
-        else:
-            header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
+        header = f"{emoji} <b>{html.escape(raw_title, quote=False)}</b>"
         return _join_sections(header, footer)[:max_length]
 
     static_len = len(header) + len(footer_sep) + 2
@@ -1599,12 +1597,11 @@ def format_telegram_post(
     )
 
     address_block = (
-        f"<blockquote>📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}</blockquote>"
+        f"📍 {html.escape(address_snippet, quote=False)}"
         if address_snippet
         else ""
     )
     if address_block and shown_summary:
-        # Оставляем гарантированное место для адреса, чтобы его не вытеснил длинный анонс
         remaining_for_summary = avail_body - len(address_block) - 4
         if remaining_for_summary < len(shown_summary):
             if remaining_for_summary >= 40:
@@ -1616,7 +1613,7 @@ def format_telegram_post(
                     address_budget=address_budget,
                 )
                 address_block = (
-                    f"<blockquote>📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}</blockquote>"
+                    f"📍 {html.escape(address_snippet, quote=False)}"
                     if address_snippet
                     else ""
                 )
@@ -1638,7 +1635,7 @@ def format_telegram_post(
         and len(address_snippet) > 30
     ):
         address_snippet = truncate_text(address_snippet, len(address_snippet) - 20)
-        address_block = f"<blockquote>📍 <b>Адреса:</b> {html.escape(address_snippet, quote=False)}</blockquote>"
+        address_block = f"📍 {html.escape(address_snippet, quote=False)}"
 
     result = _join_sections(header, escaped_summary, address_block, footer)
     if len(result) > max_length:
@@ -1651,12 +1648,12 @@ def format_vk_post(
     *,
     max_length: int = 3500,
     tz_name: str = "Europe/Moscow",
-    include_source: bool = False,
+    include_source: bool = True,
     include_timestamp: bool = False,
     social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:
-    """Формирует текстовый пост для стены сообщества ВКонтакте (без HTML-разметки)."""
-    emoji = _pick_emoji(item.categories, item.title, item.summary)
+    """Формирует текстовый пост для стены сообщества ВКонтакте в стандарте «ЧЕСТНО | ВРН»."""
+    emoji = "🚨" if item.is_urgent else _pick_emoji(item.categories, item.title, item.summary)
 
     time_only = ""
     if include_timestamp and item.published_at is not None:
@@ -1675,16 +1672,16 @@ def format_vk_post(
     tags_line = f"🏷 {' '.join(tags)}" if tags else ""
 
     if include_source:
-        time_suffix = f" • {time_only}" if time_only else ""
-        source_line = f"🗞 {item.source_name}{time_suffix}\n{item.url}"
-        footer_parts = [part for part in (tags_line, source_line) if part]
+        time_suffix = f" · {time_only}" if time_only else ""
+        source_line = f"Источник: {item.source_name}{time_suffix}\n{item.url}"
+        footer_parts = [part for part in (source_line, tags_line) if part]
     else:
         if tags_line and time_only:
-            footer_parts = [f"{tags_line} • {time_only}"]
+            footer_parts = [f"{tags_line} · {time_only}"]
         elif tags_line:
             footer_parts = [tags_line]
         elif time_only:
-            footer_parts = [f"🕒 {time_only}"]
+            footer_parts = [time_only]
         else:
             footer_parts = []
 
@@ -1694,7 +1691,7 @@ def format_vk_post(
 
     footer = "\n".join(footer_parts)
     raw_title = clean_editorial_title(item.title) or item.title.strip()
-    header = f"⚡️ СРОЧНО • {raw_title}" if item.is_urgent else f"{emoji} {raw_title}"
+    header = f"{emoji} {raw_title}"
 
     shown_summary, address_snippet = _prepare_summary_and_addresses(
         item,
@@ -1708,7 +1705,7 @@ def format_vk_post(
     if shown_summary:
         sections.append(shown_summary)
     if address_snippet:
-        sections.append(f"📍 Адреса: {address_snippet}")
+        sections.append(f"📍 {address_snippet}")
     if footer:
         sections.append(footer)
 

@@ -88,7 +88,7 @@ class VKClientTests(unittest.TestCase):
             categories=["Город"],
             is_urgent=False,
         )
-        post_id = client.publish_news_item(item)
+        post_id = client.publish_news_item(item, include_source=False)
         self.assertEqual(post_id, 42)
         wall_url, wall_data, _ = sess.post_calls[-1]
         self.assertTrue(wall_url.endswith("/wall.post"))

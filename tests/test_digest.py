@@ -68,11 +68,12 @@ class DigestTests(unittest.TestCase):
             weather_code=71,
         )
         text = build_morning_brief(weather) or ""
-        self.assertIn("Доброе утро, Воронеж!", text)
+        self.assertIn("ЧЕСТНО | ВРН · Утренняя сводка", text)
         self.assertIn("-5°", text)
         self.assertIn("+1°", text)
         self.assertIn("гололёд", text)
         self.assertIn("сильный ветер", text)
+        self.assertIn("Источник: Open-Meteo", text)
         self.assertIn("#Погода", text)
         self.assertIn('<a href="https://t.me/pulse_36">Telegram</a>', text)
         self.assertIn('<a href="https://max.ru/channel_pulse_36">MAX</a>', text)
@@ -106,9 +107,9 @@ class DigestTests(unittest.TestCase):
             telegram_message_id=2,
         )
         digest = build_evening_digest(self.storage, date_label="28 ноября") or ""
-        self.assertIn("Воронеж. Главное за день • 28 ноября", digest)
-        self.assertIn("Ключевые события города к этому часу:", digest)
-        self.assertIn("🏠 <b>1.</b>", digest)
+        self.assertIn("ЧЕСТНО | ВРН · Итоги дня · 28 ноября", digest)
+        self.assertIn("Подтверждённые и ключевые события города к этому часу:", digest)
+        self.assertIn("🚨 <b>1.</b>", digest)
         self.assertIn("🏙 <b>2.</b>", digest)
         self.assertIn("#ИтогиДня", digest)
         self.assertLessEqual(len(digest), 1024)
@@ -141,12 +142,12 @@ class DigestTests(unittest.TestCase):
             _EmptyFetcher(),
             tg,
         )
-        # Отправка вечернего дайджеста через бота публикуется текстом без картинки
+        # Отправка вечернего дайджеста через бота прикрепляет светлую карточку (Макет В)
         evening_utc = datetime(2026, 11, 28, 18, 15, tzinfo=timezone.utc)  # 21:15 МСК
         bot.maybe_send_scheduled_rubrics(now_utc=evening_utc)
-        self.assertEqual(len(tg.photos), 0)
+        self.assertEqual(len(tg.photos), 1)
         self.assertEqual(len(tg.sent), 1)
-        self.assertIn("Воронеж. Главное за день", tg.sent[0][1])
+        self.assertIn("ЧЕСТНО | ВРН · Итоги дня", tg.sent[0][1])
 
     def test_windows_and_once_per_day_guard(self) -> None:
         self.assertTrue(is_morning_brief_window(time(7, 30)))
@@ -190,7 +191,7 @@ class DigestTests(unittest.TestCase):
             bot.maybe_send_scheduled_rubrics(now_utc=morning_utc)
 
         self.assertEqual(len(tg.sent), 1)
-        self.assertIn("Доброе утро, Воронеж!", tg.sent[0][1])
+        self.assertIn("ЧЕСТНО | ВРН · Утренняя сводка", tg.sent[0][1])
 
     def test_holidays_fixed_movable_and_once_per_day_guard(self) -> None:
         self.assertEqual(orthodox_easter_date(2026), date(2026, 4, 12))
@@ -291,13 +292,13 @@ class DigestTests(unittest.TestCase):
         assert d_bytes is not None
         with Image.open(io.BytesIO(d_bytes)) as im3:
             self.assertEqual(im3.size, (1200, 675))
-            # Светлая основа #F5F3F2 в основной области и бордовая шапка #6B0F1A
+            # Светлая основа #F4F5F7 в основной области и тёмно-синяя шапка #0F3460
             body_px = im3.getpixel((600, 600))
             self.assertGreater(body_px[0], 230)
-            self.assertGreater(body_px[1], 230)
+            self.assertGreater(body_px[2], 235)
             head_px = im3.getpixel((20, 20))
-            self.assertGreater(head_px[0], 70)
-            self.assertLess(head_px[1], 30)
+            self.assertGreater(head_px[2], head_px[0] + 40)
+            self.assertLess(head_px[0], 30)
 
         news_bytes = render_news_card(
             NewsItem(
@@ -316,11 +317,11 @@ class DigestTests(unittest.TestCase):
         assert news_bytes is not None
         with Image.open(io.BytesIO(news_bytes)) as im4:
             self.assertEqual(im4.size, (1200, 675))
-            # Фирменный бордовый фон #6B0F1A (красный канал преобладает над синим и зелёным)
+            # Фирменный тёмно-синий фон #0F3460 (синий канал преобладает над красным и зелёным)
             bg_px = im4.getpixel((600, 340))
-            self.assertGreater(bg_px[0], 85)
-            self.assertLess(bg_px[1], 35)
-            self.assertGreater(bg_px[0], bg_px[2] + 50)
+            self.assertGreater(bg_px[2], 80)
+            self.assertLess(bg_px[0], 30)
+            self.assertGreater(bg_px[2], bg_px[0] + 55)
 
 
 if __name__ == "__main__":

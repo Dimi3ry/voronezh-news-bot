@@ -122,38 +122,38 @@ def build_morning_brief(
     *,
     social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str | None:
-    """Формирует текст утренней сводки Воронежа."""
+    """Формирует текст утренней сводки Воронежа в стандарте «ЧЕСТНО | ВРН»."""
     if weather is None:
         return None
 
-    emoji, label = weather.emoji_and_label
+    _, label = weather.emoji_and_label
     lines = [
-        f"{emoji} <b>Доброе утро, Воронеж!</b>",
+        "🏙 <b>ЧЕСТНО | ВРН · Утренняя сводка</b>",
         "",
         (
-            f"🌡 Погода сегодня: от <b>{_fmt_temp(weather.temp_min)}</b> до "
+            f"Погода в Воронеже сегодня: от <b>{_fmt_temp(weather.temp_min)}</b> до "
             f"<b>{_fmt_temp(weather.temp_max)}</b> "
-            f"(сейчас {_fmt_temp(weather.temp_now)}, ощущается как {_fmt_temp(weather.feels_like)})"
+            f"(сейчас {_fmt_temp(weather.temp_now)}, ощущается как {_fmt_temp(weather.feels_like)})."
         ),
         (
-            f"{emoji} {html.escape(label)} • ветер до {weather.wind_max_ms} м/с • "
-            f"вероятность осадков {weather.precip_prob}%"
+            f"{html.escape(label)}, ветер до {weather.wind_max_ms} м/с, "
+            f"вероятность осадков {weather.precip_prob}%."
         ),
     ]
 
     alerts: list[str] = []
     if weather.temp_min <= -12:
-        alerts.append("❄️ Морозно — одевайтесь теплее.")
+        alerts.append("⚠️ Морозно — учитывайте погодные условия при выходе из дома.")
     elif weather.temp_min <= 1 and weather.precip_prob >= 45:
-        alerts.append("⚠️ Возможен гололёд и мокрый снег — будьте внимательнее на дорогах.")
+        alerts.append("⚠️ Возможен гололёд и мокрый снег — соблюдайте осторожность на дорогах.")
     if weather.wind_max_ms >= 13:
-        alerts.append("💨 Ожидается сильный ветер.")
+        alerts.append("⚠️ Ожидается сильный ветер.")
 
     if alerts:
         lines.append("")
         lines.extend(alerts)
 
-    lines.extend(["", "🏷 #Воронеж #Погода"])
+    lines.extend(["", "Источник: Open-Meteo", "🏷 #Воронеж #Погода"])
     social_line = build_social_links_html(social_links)
     if social_line:
         lines.append(social_line)
@@ -161,19 +161,16 @@ def build_morning_brief(
 
 
 _DIGEST_EMOJI_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("бпла", "ракетн", "пво", "беспилот", "сирен"), "⚠️"),
-    (("пожар", "взрыв", "обруш", "эвакуац", "чп", "погиб", "пострад", "уголовн", "суд"), "🚨"),
-    (("отоплен", "водоснаб", "котельн", "тепло", "без воды", "без света", "отключ", "жкх", "жк"), "🏠"),
-    (("дтп", "авар", "столкнов", "перекры", "пробк"), "🚗"),
-    (("автобус", "маршрут", "транспорт", "трамва", "троллейбус", "вокзал", "поезд"), "🚌"),
-    (("дорог", "мост", "ремонт", "благоустр", "сквер", "парк", "набережн", "светофор"), "🏙"),
-    (("мэр", "губернатор", "дума", "правительств", "бюджет", "закон", "администрац"), "🏛"),
-    (("школ", "университ", "вгу", "вгту", "студент", "ученик", "детск"), "🎓"),
-    (("больниц", "врач", "медицин", "поликлиник", "здрав"), "🏥"),
-    (("погод", "мороз", "снег", "гололед", "дожд", "ветер", "температур"), "🌦"),
-    (("факел", "буран", "матч", "спорт", "турнир", "чемпион"), "⚽"),
-    (("театр", "концерт", "выставк", "фестивал", "музе"), "🎭"),
-    (("экономик", "завод", "бизнес", "инвестиц", "цен", "рубл"), "💼"),
+    (("бпла", "ракетн", "пво", "беспилот", "сирен", "опроверж", "фейк", "гололед", "шторм"), "⚠️"),
+    (
+        (
+            "пожар", "взрыв", "обруш", "эвакуац", "чп", "погиб", "пострад",
+            "дтп", "авар", "столкнов", "перекры", "отключ", "без воды", "без света", "без тепла",
+        ),
+        "🚨",
+    ),
+    (("мэр", "губернатор", "дума", "правительств", "бюджет", "закон", "администрац", "суд", "прокуратур"), "📰"),
+    (("открыл", "запустил", "восстановил", "возобновил", "подтвердил"), "✅"),
 )
 
 
@@ -182,7 +179,7 @@ def _pick_digest_emoji(title: str) -> str:
     for keywords, emoji in _DIGEST_EMOJI_RULES:
         if any(kw in folded for kw in keywords):
             return emoji
-    return "🔹"
+    return "🏙"
 
 
 def select_evening_digest_items(
@@ -231,13 +228,12 @@ def format_evening_digest(
     if not titles:
         return None
 
-    date_suffix = f" • {html.escape(date_label, quote=False)}" if date_label else ""
+    date_suffix = f" · {html.escape(date_label, quote=False)}" if date_label else ""
     header = (
-        f"🌙 <b>Воронеж. Главное за день{date_suffix}</b>\n"
-        "<i>Ключевые события города к этому часу:</i>"
+        f"📰 <b>ЧЕСТНО | ВРН · Итоги дня{date_suffix}</b>\n"
+        "<i>Подтверждённые и ключевые события города к этому часу:</i>"
     )
     footer_lines = [
-        "Спокойного вечера, Воронеж! ✨",
         "🏷 #Воронеж #ГлавноеЗаДень #ИтогиДня",
     ]
     social_line = build_social_links_html(social_links)
@@ -543,7 +539,7 @@ def build_holiday_post(
     if social_line:
         footer_lines.append(social_line)
     return "\n\n".join([
-        f"{holiday.emoji} <b>Сегодня — {title}!</b>",
+        f"🏙 <b>Сегодня — {title}</b>",
         body,
         "\n".join(footer_lines),
     ])

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from .card_renderer import (
     apply_brand_badge_to_photo,
+    render_evening_digest_card,
     render_holiday_card,
     render_morning_weather_card,
     render_news_card,
@@ -672,23 +673,44 @@ class VoronezhNewsBot:
         date_label = _format_ru_date(local_dt)
 
         titles = select_evening_digest_items(self.storage)
-        text = format_evening_digest(
+        text_tg = format_evening_digest(
+            titles,
+            date_label=date_label,
+            max_length=1024 if self.settings.enable_branded_cards else 3500,
+            social_links=self.settings.social_links,
+        )
+        text_full = format_evening_digest(
             titles,
             date_label=date_label,
             max_length=3500,
             social_links=self.settings.social_links,
         )
-        if not text:
+        if not text_tg or not text_full:
             return None
         if dry_run:
-            return text
-        self._send_telegram_rubric(text)
+            return text_full
+        card_bytes = (
+            render_evening_digest_card(titles, date_label)
+            if self.settings.enable_branded_cards
+            else None
+        )
+        self._send_telegram_rubric(text_tg, photo_bytes=card_bytes, filename="evening_digest.jpg")
         today_str, _ = local_today_str(self.settings.timezone, utc_now)
         self.storage.set_state("last_evening_digest_date", today_str)
         logger.info("Опубликован вечерний дайджест Воронежа (%s)", today_str)
-        self._post_rubric_to_vk(text, "Вечерний дайджест")
-        self._post_rubric_to_max(text, "Вечерний дайджест")
-        return text
+        self._post_rubric_to_vk(
+            text_full,
+            "Вечерний дайджест",
+            photo_bytes=card_bytes,
+            filename="evening_digest.jpg",
+        )
+        self._post_rubric_to_max(
+            text_full,
+            "Вечерний дайджест",
+            photo_bytes=card_bytes,
+            filename="evening_digest.jpg",
+        )
+        return text_full
 
     def send_holiday_post(
         self,
@@ -970,12 +992,12 @@ class VoronezhNewsBot:
         if lines:
             title_escaped = html.escape(lines[0], quote=False)
             rest_escaped = html.escape("\n".join(lines[1:]), quote=False)
-            post_html = f"📰 <b>{title_escaped}</b>"
+            post_html = f"✅ <b>{title_escaped}</b>"
             if rest_escaped:
                 post_html += f"\n\n{rest_escaped}"
         else:
-            post_html = "📸 <b>Новость от подписчика</b>"
-        post_html += "\n\n🏷 #Воронеж #ОтПодписчика"
+            post_html = "✅ <b>Сообщение от читателя</b>"
+        post_html += "\n\nИсточник: сообщение читателя (проверено редакцией)\n🏷 #Воронеж #ОтПодписчика"
         social_line = build_social_links_html(self.settings.social_links)
         if social_line:
             post_html += f"\n{social_line}"
@@ -1003,7 +1025,7 @@ class VoronezhNewsBot:
             try:
                 self.telegram.send_message(
                     int(sub["sender_user_id"]),
-                    "📢 Ваша новость опубликована в канале «Воронеж. Главное»! Спасибо за сигнал.",
+                    "✅ Ваше сообщение проверено и опубликовано в канале «ЧЕСТНО | ВРН». Спасибо за сигнал.",
                 )
             except TelegramError:
                 pass

@@ -313,7 +313,7 @@ class Settings:
     max_item_age_hours: int = 48
     post_delay_seconds: float = 2.5
     send_images: bool = True
-    include_source: bool = False
+    include_source: bool = True
     include_timestamp: bool = False
     enable_morning_brief: bool = True
     enable_evening_digest: bool = True
@@ -436,7 +436,7 @@ def load_settings(
         max_item_age_hours=max(1, int(os.environ.get("MAX_ITEM_AGE_HOURS", "48"))),
         post_delay_seconds=max(0.0, float(os.environ.get("POST_DELAY_SECONDS", "2.5"))),
         send_images=_parse_bool(os.environ.get("SEND_IMAGES"), True),
-        include_source=_parse_bool(os.environ.get("INCLUDE_SOURCE"), False),
+        include_source=_parse_bool(os.environ.get("INCLUDE_SOURCE"), True),
         include_timestamp=_parse_bool(os.environ.get("INCLUDE_TIMESTAMP"), False),
         enable_morning_brief=_parse_bool(os.environ.get("ENABLE_MORNING_BRIEF"), True),
         enable_evening_digest=_parse_bool(os.environ.get("ENABLE_EVENING_DIGEST"), True),

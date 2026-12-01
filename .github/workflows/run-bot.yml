@@ -114,7 +114,7 @@ jobs:
           MAX_POSTS_PER_CYCLE: ${{ vars.MAX_POSTS_PER_CYCLE || '1' }}
           MAX_ITEM_AGE_HOURS: ${{ vars.MAX_ITEM_AGE_HOURS || '48' }}
           SEND_IMAGES: ${{ vars.SEND_IMAGES || 'true' }}
-          INCLUDE_SOURCE: ${{ vars.INCLUDE_SOURCE || 'false' }}
+          INCLUDE_SOURCE: ${{ vars.INCLUDE_SOURCE || 'true' }}
           INCLUDE_TIMESTAMP: ${{ vars.INCLUDE_TIMESTAMP || 'false' }}
           ENABLE_MORNING_BRIEF: ${{ vars.ENABLE_MORNING_BRIEF || 'true' }}
           ENABLE_EVENING_DIGEST: ${{ vars.ENABLE_EVENING_DIGEST || 'true' }}

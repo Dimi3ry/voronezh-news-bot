@@ -95,11 +95,10 @@ class TextUtilsTests(unittest.TestCase):
             categories=["Культура и отдых", "Город"],
             published_at=datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc),
         )
-        # По умолчанию источник и дата/время скрыты, но подвал со ссылками на каналы присутствует
+        # По умолчанию источник включён («всегда ссылка на источник»), дата/время скрыты
         caption = format_telegram_post(item, max_length=1024, tz_name="Europe/Moscow")
         self.assertLessEqual(len(caption), 1024)
-        self.assertNotIn("РИА", caption)
-        self.assertNotIn("riavrn.ru", caption)
+        self.assertIn('Источник: <a href="https://riavrn.ru/news/1?a=1&amp;b=2">РИА &lt;Воронеж&gt;</a>', caption)
         self.assertIn('<a href="https://t.me/pulse_36">Telegram</a>', caption)
         self.assertIn('<a href="https://max.ru/channel_pulse_36">MAX</a>', caption)
         self.assertIn('<a href="https://vk.ru/pulse_36">ВК</a>', caption)
@@ -107,6 +106,11 @@ class TextUtilsTests(unittest.TestCase):
         self.assertNotIn("21:00", caption)
         self.assertIn("&lt;b&gt;новую&lt;/b&gt; выставку &amp; ярмарку", caption)
         self.assertIn("#Воронеж", caption)
+
+        # При явном отключении источника ссылка на него скрыта
+        caption_no_src = format_telegram_post(item, max_length=1024, include_source=False)
+        self.assertNotIn("РИА", caption_no_src)
+        self.assertNotIn("riavrn.ru", caption_no_src)
 
         # При явном включении источника и времени они отображаются экранированно
         caption_with_src = format_telegram_post(
@@ -192,12 +196,15 @@ class TextUtilsTests(unittest.TestCase):
             is_urgent=True,
         )
         post = format_telegram_post(item)
-        self.assertTrue(post.startswith("⚡️ <b>СРОЧНО • "))
+        self.assertTrue(post.startswith("🚨 <b>"))
+        self.assertNotIn("СРОЧНО", post)
         self.assertNotIn("Подробнее читайте", post)
+        self.assertIn("Источник: ", post)
 
         vk_post = format_vk_post(item)
-        self.assertTrue(vk_post.startswith("⚡️ СРОЧНО • "))
+        self.assertTrue(vk_post.startswith("🚨 "))
         self.assertNotIn("<b>", vk_post)
+        self.assertNotIn("СРОЧНО", vk_post)
         self.assertNotIn("Подробнее читайте", vk_post)
         self.assertIn(
             "📲 Наши каналы:\nTelegram: https://t.me/pulse_36\nMAX: https://max.ru/channel_pulse_36",
@@ -233,13 +240,13 @@ class TextUtilsTests(unittest.TestCase):
             is_urgent=True,
         )
         tg_outage = format_telegram_post(outage_item, max_length=1024)
-        self.assertIn("📍 <b>Адреса:</b>", tg_outage)
+        self.assertIn("📍 Холодной воды нет по адресам:", tg_outage)
         self.assertIn("ул. Лизюкова, 12, 14", tg_outage)
         self.assertIn("бульвар Победы, 20", tg_outage)
         self.assertLessEqual(len(tg_outage), 1024)
 
         vk_outage = format_vk_post(outage_item)
-        self.assertIn("📍 Адреса:", vk_outage)
+        self.assertIn("📍 Холодной воды нет по адресам:", vk_outage)
         self.assertIn("ул. Хользунова, 38", vk_outage)
 
         # Если улицы уже явно показаны в анонсе, блок адресов не дублируется
@@ -254,7 +261,7 @@ class TextUtilsTests(unittest.TestCase):
             full_text="Тепло вернут к 18:00 на ул. Минской.",
         )
         tg_clear = format_telegram_post(already_clear)
-        self.assertNotIn("📍 <b>Адреса:</b>", tg_clear)
+        self.assertNotIn("📍 ", tg_clear)
         self.assertEqual(
             extract_street_snippet("Работы на ул. Остужева, 5.", title="", exclude_seen_text=""),
             "Работы на ул. Остужева, 5.",
@@ -275,7 +282,7 @@ class TextUtilsTests(unittest.TestCase):
             ),
         )
         post = format_telegram_post(bus_item, max_length=1024)
-        self.assertTrue(post.startswith("🚌 <b>"))
+        self.assertTrue(post.startswith("🏙 <b>"))
         self.assertIn("#Транспорт", post)
         # Повторяющееся первое предложение из анонса не дублирует заголовок
         self.assertEqual(post.count("запустили новые автобусы"), 1)

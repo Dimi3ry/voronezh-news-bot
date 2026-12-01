@@ -73,11 +73,11 @@ class DigestTests(unittest.TestCase):
         self.assertIn("+1°", text)
         self.assertIn("гололёд", text)
         self.assertIn("сильный ветер", text)
-        self.assertIn("Источник: Open-Meteo", text)
+        self.assertNotIn("Источник:", text)
         self.assertIn("#Погода", text)
-        self.assertIn('<a href="https://t.me/pulse_36">Telegram</a>', text)
-        self.assertIn('<a href="https://max.ru/channel_pulse_36">MAX</a>', text)
-        self.assertIn('<a href="https://vk.ru/pulse_36">ВК</a>', text)
+        self.assertIn('<a href="https://t.me/chestno_vrn">Telegram</a>', text)
+        self.assertIn('<a href="https://max.ru/channel_chestno_vrn">MAX</a>', text)
+        self.assertIn('<a href="https://vk.ru/chesno_vrn">ВК</a>', text)
 
     def test_build_evening_digest_dedups_and_orders_by_importance(self) -> None:
         self.storage.record_item(
@@ -125,7 +125,7 @@ class DigestTests(unittest.TestCase):
         ) or ""
         self.assertLessEqual(len(long_digest), 1024)
         self.assertIn("#ИтогиДня", long_digest)
-        self.assertIn('<a href="https://max.ru/channel_pulse_36">MAX</a>', long_digest)
+        self.assertIn('<a href="https://max.ru/channel_chestno_vrn">MAX</a>', long_digest)
 
         # Отправка вечернего дайджеста через бота прикрепляет фирменную карточку
         tg = _FakeTelegram()
@@ -205,7 +205,7 @@ class DigestTests(unittest.TestCase):
         self.assertEqual(mothers.name, "День матери")
         holiday_text = build_holiday_post(mothers)
         self.assertIn("День матери", holiday_text)
-        self.assertIn('<a href="https://vk.ru/pulse_36">ВК</a>', holiday_text)
+        self.assertIn('<a href="https://vk.ru/chesno_vrn">ВК</a>', holiday_text)
 
         # 19 сентября 2026 — 3-я суббота сентября (День города Воронежа)
         city_day = get_holiday_for_date(date(2026, 9, 19))

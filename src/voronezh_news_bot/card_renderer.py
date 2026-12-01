@@ -268,7 +268,7 @@ def render_morning_weather_card(weather: WeatherSummary, date_label: str = "") -
             draw.text((x_box + 17, y_box + 12), text, font=font_stat, fill=_WHITE)
             x_box += sbw + 14
 
-        _draw_navy_footer(draw, source_name="Open-Meteo")
+        _draw_navy_footer(draw)
 
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92, optimize=True)
@@ -434,7 +434,7 @@ def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
                 draw.text((72, ly), lead_line, font=font_sub, fill=_GRAY_LIGHT)
                 ly += 35
 
-        _draw_navy_footer(draw, source_name=item.source_name)
+        _draw_navy_footer(draw)
 
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92, optimize=True)

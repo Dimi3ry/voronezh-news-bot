@@ -46,7 +46,7 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertEqual(settings.min_importance_score, 2)
                 self.assertEqual(settings.poll_interval_seconds, 120)
                 self.assertFalse(settings.send_images)
-                self.assertTrue(settings.include_source)
+                self.assertFalse(settings.include_source)
                 self.assertFalse(settings.include_timestamp)
                 self.assertTrue(settings.enable_morning_brief)
                 self.assertTrue(settings.enable_evening_digest)

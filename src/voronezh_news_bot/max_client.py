@@ -273,7 +273,7 @@ class MaxClient:
         item: NewsItem,
         *,
         send_images: bool = True,
-        include_source: bool = True,
+        include_source: bool = False,
         include_timestamp: bool = False,
         tz_name: str = "Europe/Moscow",
         card_factory: Callable[[], bytes | None] | None = None,

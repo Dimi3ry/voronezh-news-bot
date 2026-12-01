@@ -153,7 +153,7 @@ def build_morning_brief(
         lines.append("")
         lines.extend(alerts)
 
-    lines.extend(["", "Источник: Open-Meteo", "🏷 #Воронеж #Погода"])
+    lines.extend(["", "🏷 #Воронеж #Погода"])
     social_line = build_social_links_html(social_links)
     if social_line:
         lines.append(social_line)

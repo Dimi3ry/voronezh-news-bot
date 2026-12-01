@@ -997,7 +997,7 @@ class VoronezhNewsBot:
                 post_html += f"\n\n{rest_escaped}"
         else:
             post_html = "✅ <b>Сообщение от читателя</b>"
-        post_html += "\n\nИсточник: сообщение читателя (проверено редакцией)\n🏷 #Воронеж #ОтПодписчика"
+        post_html += "\n\n🏷 #Воронеж #ОтПодписчика"
         social_line = build_social_links_html(self.settings.social_links)
         if social_line:
             post_html += f"\n{social_line}"

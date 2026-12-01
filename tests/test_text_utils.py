@@ -95,22 +95,19 @@ class TextUtilsTests(unittest.TestCase):
             categories=["Культура и отдых", "Город"],
             published_at=datetime(2026, 11, 26, 18, 0, tzinfo=timezone.utc),
         )
-        # По умолчанию источник включён («всегда ссылка на источник»), дата/время скрыты
+        # По умолчанию источник и дата/время скрыты, но подвал со ссылками на каналы присутствует
         caption = format_telegram_post(item, max_length=1024, tz_name="Europe/Moscow")
         self.assertLessEqual(len(caption), 1024)
-        self.assertIn('Источник: <a href="https://riavrn.ru/news/1?a=1&amp;b=2">РИА &lt;Воронеж&gt;</a>', caption)
-        self.assertIn('<a href="https://t.me/pulse_36">Telegram</a>', caption)
-        self.assertIn('<a href="https://max.ru/channel_pulse_36">MAX</a>', caption)
-        self.assertIn('<a href="https://vk.ru/pulse_36">ВК</a>', caption)
+        self.assertNotIn("РИА", caption)
+        self.assertNotIn("riavrn.ru", caption)
+        self.assertNotIn("Источник:", caption)
+        self.assertIn('<a href="https://t.me/chestno_vrn">Telegram</a>', caption)
+        self.assertIn('<a href="https://max.ru/channel_chestno_vrn">MAX</a>', caption)
+        self.assertIn('<a href="https://vk.ru/chesno_vrn">ВК</a>', caption)
         self.assertNotIn("26.11.2026", caption)
         self.assertNotIn("21:00", caption)
         self.assertIn("&lt;b&gt;новую&lt;/b&gt; выставку &amp; ярмарку", caption)
         self.assertIn("#Воронеж", caption)
-
-        # При явном отключении источника ссылка на него скрыта
-        caption_no_src = format_telegram_post(item, max_length=1024, include_source=False)
-        self.assertNotIn("РИА", caption_no_src)
-        self.assertNotIn("riavrn.ru", caption_no_src)
 
         # При явном включении источника и времени они отображаются экранированно
         caption_with_src = format_telegram_post(
@@ -199,23 +196,24 @@ class TextUtilsTests(unittest.TestCase):
         self.assertTrue(post.startswith("🚨 <b>"))
         self.assertNotIn("СРОЧНО", post)
         self.assertNotIn("Подробнее читайте", post)
-        self.assertIn("Источник: ", post)
+        self.assertNotIn("Источник:", post)
 
         vk_post = format_vk_post(item)
         self.assertTrue(vk_post.startswith("🚨 "))
         self.assertNotIn("<b>", vk_post)
         self.assertNotIn("СРОЧНО", vk_post)
         self.assertNotIn("Подробнее читайте", vk_post)
+        self.assertNotIn("Источник:", vk_post)
         self.assertIn(
-            "📲 Наши каналы:\nTelegram: https://t.me/pulse_36\nMAX: https://max.ru/channel_pulse_36",
+            "📲 Наши каналы:\nTelegram: https://t.me/chestno_vrn\nMAX: https://max.ru/channel_chestno_vrn",
             vk_post,
         )
-        self.assertNotIn("https://vk.ru/pulse_36", vk_post)
+        self.assertNotIn("https://vk.ru/chesno_vrn", vk_post)
         self.assertEqual(
             telegram_html_to_vk_text(f"☀️ <b>Доброе утро!</b>\n\n• Пункт 1\n\n{build_social_links_html()}"),
             (
                 "☀️ Доброе утро!\n\n• Пункт 1\n\n"
-                "📲 Наши каналы:\nTelegram: https://t.me/pulse_36\nMAX: https://max.ru/channel_pulse_36"
+                "📲 Наши каналы:\nTelegram: https://t.me/chestno_vrn\nMAX: https://max.ru/channel_chestno_vrn"
             ),
         )
 

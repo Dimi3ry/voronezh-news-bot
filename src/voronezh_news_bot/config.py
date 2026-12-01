@@ -295,9 +295,9 @@ class Settings:
     max_bot_token: str | None = None
     max_chat_id: str | None = None
     max_api_base: str = "https://platform-api.max.ru"
-    social_telegram_url: str = "https://t.me/pulse_36"
-    social_max_url: str = "https://max.ru/channel_pulse_36"
-    social_vk_url: str = "https://vk.ru/pulse_36"
+    social_telegram_url: str = "https://t.me/chestno_vrn"
+    social_max_url: str = "https://max.ru/channel_chestno_vrn"
+    social_vk_url: str = "https://vk.ru/chesno_vrn"
     poll_interval_seconds: int = 600
     voronezh_scope: str = "city"
     min_importance_score: int = 2
@@ -313,7 +313,7 @@ class Settings:
     max_item_age_hours: int = 48
     post_delay_seconds: float = 2.5
     send_images: bool = True
-    include_source: bool = True
+    include_source: bool = False
     include_timestamp: bool = False
     enable_morning_brief: bool = True
     enable_evening_digest: bool = True
@@ -409,17 +409,17 @@ def load_settings(
         social_telegram_url=(
             os.environ["SOCIAL_TELEGRAM_URL"].strip()
             if "SOCIAL_TELEGRAM_URL" in os.environ
-            else "https://t.me/pulse_36"
+            else "https://t.me/chestno_vrn"
         ),
         social_max_url=(
             os.environ["SOCIAL_MAX_URL"].strip()
             if "SOCIAL_MAX_URL" in os.environ
-            else "https://max.ru/channel_pulse_36"
+            else "https://max.ru/channel_chestno_vrn"
         ),
         social_vk_url=(
             os.environ["SOCIAL_VK_URL"].strip()
             if "SOCIAL_VK_URL" in os.environ
-            else "https://vk.ru/pulse_36"
+            else "https://vk.ru/chesno_vrn"
         ),
         poll_interval_seconds=poll_interval,
         voronezh_scope=scope,
@@ -436,7 +436,7 @@ def load_settings(
         max_item_age_hours=max(1, int(os.environ.get("MAX_ITEM_AGE_HOURS", "48"))),
         post_delay_seconds=max(0.0, float(os.environ.get("POST_DELAY_SECONDS", "2.5"))),
         send_images=_parse_bool(os.environ.get("SEND_IMAGES"), True),
-        include_source=_parse_bool(os.environ.get("INCLUDE_SOURCE"), True),
+        include_source=_parse_bool(os.environ.get("INCLUDE_SOURCE"), False),
         include_timestamp=_parse_bool(os.environ.get("INCLUDE_TIMESTAMP"), False),
         enable_morning_brief=_parse_bool(os.environ.get("ENABLE_MORNING_BRIEF"), True),
         enable_evening_digest=_parse_bool(os.environ.get("ENABLE_EVENING_DIGEST"), True),

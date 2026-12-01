@@ -1463,9 +1463,9 @@ def _prepare_summary_and_addresses(
 
 
 DEFAULT_SOCIAL_LINKS: tuple[tuple[str, str], ...] = (
-    ("Telegram", "https://t.me/pulse_36"),
-    ("MAX", "https://max.ru/channel_pulse_36"),
-    ("ВК", "https://vk.ru/pulse_36"),
+    ("Telegram", "https://t.me/chestno_vrn"),
+    ("MAX", "https://max.ru/channel_chestno_vrn"),
+    ("ВК", "https://vk.ru/chesno_vrn"),
 )
 
 
@@ -1518,7 +1518,7 @@ def format_telegram_post(
     *,
     max_length: int = 1024,
     tz_name: str = "Europe/Moscow",
-    include_source: bool = True,
+    include_source: bool = False,
     include_timestamp: bool = False,
     social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:
@@ -1648,7 +1648,7 @@ def format_vk_post(
     *,
     max_length: int = 3500,
     tz_name: str = "Europe/Moscow",
-    include_source: bool = True,
+    include_source: bool = False,
     include_timestamp: bool = False,
     social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:

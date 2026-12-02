@@ -164,5 +164,55 @@
     "priority": 18,
     "kind": "vk_wall",
     "assume_voronezh": true
+  },
+  {
+    "id": "tass",
+    "name": "ТАСС",
+    "url": "https://tass.ru/rss/v2.xml",
+    "enabled": true,
+    "default_tag": "Россия",
+    "priority": 20,
+    "scope": "national",
+    "assume_voronezh": false
+  },
+  {
+    "id": "ria",
+    "name": "РИА Новости",
+    "url": "https://ria.ru/export/rss2/archive/index.xml",
+    "enabled": true,
+    "default_tag": "Россия",
+    "priority": 21,
+    "scope": "national",
+    "assume_voronezh": false
+  },
+  {
+    "id": "interfax",
+    "name": "Интерфакс",
+    "url": "https://www.interfax.ru/rss.asp",
+    "enabled": true,
+    "default_tag": "Россия",
+    "priority": 22,
+    "scope": "national",
+    "assume_voronezh": false
+  },
+  {
+    "id": "rg",
+    "name": "Российская газета",
+    "url": "https://rg.ru/xml/index.xml",
+    "enabled": true,
+    "default_tag": "Россия",
+    "priority": 23,
+    "scope": "national",
+    "assume_voronezh": false
+  },
+  {
+    "id": "rbc",
+    "name": "РБК",
+    "url": "https://rssexport.rbc.ru/rbcnews/news/30/full.rss",
+    "enabled": true,
+    "default_tag": "Россия",
+    "priority": 24,
+    "scope": "national",
+    "assume_voronezh": false
   }
 ]

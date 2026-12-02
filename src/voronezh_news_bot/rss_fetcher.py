@@ -128,6 +128,7 @@ def _parse_rss_item(item_el: Element, source: FeedSource) -> NewsItem | None:
         categories=categories,
         published_at=published_at,
         default_tag=source.default_tag,
+        scope=source.scope,
     )
 
 
@@ -180,6 +181,7 @@ def _parse_atom_entry(entry_el: Element, source: FeedSource) -> NewsItem | None:
         categories=categories,
         published_at=published_at,
         default_tag=source.default_tag,
+        scope=source.scope,
     )
 
 

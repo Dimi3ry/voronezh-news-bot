@@ -100,6 +100,24 @@ class CardRendererTests(unittest.TestCase):
         card = render_news_card(item, "30 ноября")
         self.assertIsNotNone(card)
 
+    def test_render_news_card_supports_national_scope(self) -> None:
+        item = NewsItem(
+            source_id="tass",
+            source_name="ТАСС",
+            title="Банк России повысил ключевую ставку до 21% годовых",
+            url="https://tass.ru/ekonomika/1",
+            canonical_url="https://tass.ru/ekonomika/1",
+            guid="tass-1",
+            summary="Регулятор объяснил решение ростом инфляционного давления.",
+            default_tag="Россия",
+            scope="national",
+        )
+        card = render_news_card(item, "2 декабря")
+        self.assertIsNotNone(card)
+        assert card is not None
+        with Image.open(io.BytesIO(card)) as img:
+            self.assertEqual(img.size, (1200, 675))
+
 
 if __name__ == "__main__":
     unittest.main()

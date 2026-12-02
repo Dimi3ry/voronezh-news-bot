@@ -17,6 +17,7 @@ from voronezh_news_bot.text_utils import (
     format_telegram_post,
     format_vk_post,
     has_street_details,
+    is_national_relevant,
     is_urgent_news,
     is_voronezh_relevant,
     items_are_similar,
@@ -487,6 +488,57 @@ class TextUtilsTests(unittest.TestCase):
             ),
             "Автобусы вернулись на линию.",
         )
+
+    def test_national_news_filtering_scoring_and_formatting(self) -> None:
+        law_title = "Госдума приняла закон об индексации пенсий и повышении МРОТ в России"
+        cb_title = "Банк России повысил ключевую ставку до 21% годовых"
+        sports_title = "Московский «Спартак» обыграл «Зенит» в матче чемпионата России"
+        other_city_title = "Московские аэропорты Внуково и Домодедово временно приостановили работу"
+        foreign_fluff = "Мексика страдает из-за чрезмерного потребления газировки"
+        roundup_title = "Что произошло за день: среда, 2 декабря"
+
+        self.assertTrue(is_national_relevant(law_title, exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS))
+        self.assertTrue(is_national_relevant(cb_title, exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS))
+        self.assertFalse(
+            is_national_relevant(sports_title, categories=["Спорт"], exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS)
+        )
+        self.assertFalse(is_national_relevant(other_city_title, exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS))
+        self.assertFalse(is_national_relevant(foreign_fluff, exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS))
+        self.assertFalse(
+            is_national_relevant(
+                "В небе над Россией сбили БПЛА",
+                exclude_keywords=DEFAULT_EXCLUDE_KEYWORDS,
+            )
+        )
+
+        law_score, _ = score_news_importance(law_title, item_scope="national")
+        cb_score, _ = score_news_importance(cb_title, item_scope="national")
+        roundup_score, _ = score_news_importance(roundup_title, item_scope="national")
+        comment_score, _ = score_news_importance(
+            "Депутат рассказал о возможных ответах РФ на решение Эстонии",
+            item_scope="national",
+        )
+        self.assertGreaterEqual(law_score, 5)
+        self.assertGreaterEqual(cb_score, 5)
+        self.assertLess(roundup_score, 5)
+        self.assertLess(comment_score, 5)
+
+        nat_item = NewsItem(
+            source_id="tass",
+            source_name="ТАСС",
+            title=cb_title,
+            url="https://tass.ru/ekonomika/1",
+            canonical_url="https://tass.ru/ekonomika/1",
+            guid="tass-1",
+            default_tag="Россия",
+            scope="national",
+        )
+        tg_post = format_telegram_post(nat_item)
+        vk_post = format_vk_post(nat_item)
+        self.assertIn("#Россия", tg_post)
+        self.assertNotIn("#Воронеж", tg_post)
+        self.assertIn("#Россия", vk_post)
+        self.assertNotIn("#Воронеж", vk_post)
 
 
 if __name__ == "__main__":

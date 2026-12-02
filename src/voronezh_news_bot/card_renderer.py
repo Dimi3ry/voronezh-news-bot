@@ -387,6 +387,16 @@ def render_evening_digest_card(
 
 def _badge_style_for_item(item: NewsItem, topic_label: str) -> tuple[str, tuple[int, int, int], tuple[int, int, int]]:
     topic_key = topic_label.casefold()
+    is_national = getattr(item, "scope", "local") == "national"
+    if is_national:
+        label = "РОССИЯ · ГЛАВНОЕ" if topic_key in {"россия", "город"} else f"РОССИЯ · {topic_label.upper()}"
+        if item.is_urgent or topic_key in _INCIDENT_TOPICS:
+            return label, _RED, _WHITE
+        if topic_key in {"власть", "подтверждено"}:
+            return label, _GREEN, _WHITE
+        if topic_key in _WARNING_TOPICS:
+            return label, _AMBER, _WHITE
+        return label, _NAVY_DARK, _WHITE
     if item.is_urgent or topic_key in _INCIDENT_TOPICS:
         return "ПРОИСШЕСТВИЯ", _RED, _WHITE
     if item.source_id in _OFFICIAL_SOURCE_IDS or topic_key == "власть":
@@ -406,7 +416,12 @@ def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
         font_title = _load_font(44, bold=True, serif=True)
         font_sub = _load_font(25, bold=False)
 
-        topic = pick_news_topic_label(item.categories, item.title, item.summary)
+        topic = pick_news_topic_label(
+            item.categories,
+            item.title,
+            item.summary,
+            item_scope=getattr(item, "scope", "local"),
+        )
         badge_text, badge_bg, badge_fg = _badge_style_for_item(item, topic)
 
         b_box = draw.textbbox((0, 0), badge_text, font=font_badge)

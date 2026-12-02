@@ -39,6 +39,7 @@ from .text_utils import (
     build_social_links_html,
     has_street_details,
     is_location_sensitive_event,
+    is_national_relevant,
     is_urgent_news,
     is_voronezh_relevant,
     items_are_similar,
@@ -93,6 +94,86 @@ def _matches_recent_posted(
     return False
 
 
+def _select_balanced_candidates(
+    local_candidates: list[NewsItem],
+    national_candidates: list[NewsItem],
+    *,
+    limit: int,
+    recent_posted: list[dict[str, object]],
+    national_source_ids: set[str],
+    epoch: datetime,
+) -> tuple[list[NewsItem], list[NewsItem]]:
+    """Балансирует публикацию городских и общероссийских новостей, не вытесняя Воронеж."""
+    local_sorted = sorted(
+        local_candidates,
+        key=lambda item: (item.importance_score, item.published_at or epoch),
+        reverse=True,
+    )
+    national_sorted = sorted(
+        national_candidates,
+        key=lambda item: (item.importance_score, item.published_at or epoch),
+        reverse=True,
+    )
+    combined_sorted = sorted(
+        [*local_sorted, *national_sorted],
+        key=lambda item: (item.importance_score, item.published_at or epoch),
+        reverse=True,
+    )
+    if limit <= 0:
+        return [], combined_sorted
+    if not national_sorted:
+        return local_sorted[:limit], local_sorted[limit:]
+    if not local_sorted:
+        return national_sorted[:limit], national_sorted[limit:]
+
+    last_was_national = bool(
+        recent_posted and str(recent_posted[0].get("source_id") or "") in national_source_ids
+    )
+    local_since_national = 0
+    for prev in recent_posted:
+        if str(prev.get("source_id") or "") in national_source_ids:
+            break
+        local_since_national += 1
+
+    selected: list[NewsItem] = []
+    local_idx = 0
+    nat_idx = 0
+
+    def _can_pick_national_first() -> bool:
+        if last_was_national:
+            return False
+        if local_since_national >= 2:
+            return True
+        top_nat = national_sorted[0]
+        top_loc = local_sorted[0]
+        return top_loc.importance_score < 4 and top_nat.importance_score >= top_loc.importance_score + 3
+
+    if limit == 1:
+        if _can_pick_national_first():
+            selected.append(national_sorted[0])
+            nat_idx = 1
+        else:
+            selected.append(local_sorted[0])
+            local_idx = 1
+    else:
+        if _can_pick_national_first():
+            selected.append(national_sorted[0])
+            nat_idx = 1
+        while len(selected) < limit and local_idx < len(local_sorted):
+            selected.append(local_sorted[local_idx])
+            local_idx += 1
+        while len(selected) < limit and nat_idx < len(national_sorted):
+            selected.append(national_sorted[nat_idx])
+            nat_idx += 1
+
+    leftover = sorted(
+        [*local_sorted[local_idx:], *national_sorted[nat_idx:]],
+        key=lambda item: (item.importance_score, item.published_at or epoch),
+        reverse=True,
+    )
+    return selected, leftover
+
+
 class VoronezhNewsBot:
     """Новостной бот Воронежа для Telegram-канала."""
 
@@ -114,10 +195,11 @@ class VoronezhNewsBot:
         self.vk = vk
         self.max = max_client
 
-    def _is_stale(self, item: NewsItem, now: datetime) -> bool:
+    def _is_stale(self, item: NewsItem, now: datetime, *, max_age_hours: int | None = None) -> bool:
         if item.published_at is None:
             return False
-        age_limit = timedelta(hours=self.settings.max_item_age_hours)
+        hours = max_age_hours if max_age_hours is not None else self.settings.max_item_age_hours
+        age_limit = timedelta(hours=hours)
         return (now - item.published_at) > age_limit
 
     def run_once(
@@ -186,6 +268,7 @@ class VoronezhNewsBot:
         now = utc_now
         epoch = datetime.fromtimestamp(0, tz=timezone.utc)
         source_map = {src.id: src for src in self.sources}
+        national_source_ids = {src.id for src in self.sources if src.scope == "national"}
         fresh_relevant: list[NewsItem] = []
 
         for item in all_items:
@@ -197,21 +280,45 @@ class VoronezhNewsBot:
                 report.duplicates_skipped += 1
                 continue
 
-            if self._is_stale(item, now):
+            src_cfg = source_map.get(item.source_id)
+            if src_cfg is not None and src_cfg.scope == "national":
+                item.scope = "national"
+            is_national = item.scope == "national"
+
+            if is_national and not self.settings.include_national_news:
+                report.filtered_out += 1
+                continue
+
+            max_age = (
+                min(self.settings.max_item_age_hours, self.settings.national_max_age_hours)
+                if is_national
+                else self.settings.max_item_age_hours
+            )
+            if self._is_stale(item, now, max_age_hours=max_age):
                 report.stale_skipped += 1
                 continue
 
-            src_cfg = source_map.get(item.source_id)
-            if not is_voronezh_relevant(
-                item.title,
-                item.summary,
-                item.full_text,
-                item.categories,
-                scope=self.settings.voronezh_scope,
-                include_keywords=self.settings.include_keywords,
-                exclude_keywords=self.settings.exclude_keywords,
-                assume_voronezh=src_cfg.assume_voronezh if src_cfg else False,
-            ):
+            if is_national:
+                relevant = is_national_relevant(
+                    item.title,
+                    item.summary,
+                    item.full_text,
+                    item.categories,
+                    include_keywords=self.settings.include_keywords,
+                    exclude_keywords=self.settings.exclude_keywords,
+                )
+            else:
+                relevant = is_voronezh_relevant(
+                    item.title,
+                    item.summary,
+                    item.full_text,
+                    item.categories,
+                    scope=self.settings.voronezh_scope,
+                    include_keywords=self.settings.include_keywords,
+                    exclude_keywords=self.settings.exclude_keywords,
+                    assume_voronezh=src_cfg.assume_voronezh if src_cfg else False,
+                )
+            if not relevant:
                 report.filtered_out += 1
                 continue
 
@@ -265,6 +372,7 @@ class VoronezhNewsBot:
                     member.summary,
                     member.categories,
                     cluster_size=cluster_size,
+                    item_scope=member.scope,
                 )
                 member.importance_score = score
                 member.importance_reasons = reasons
@@ -288,9 +396,18 @@ class VoronezhNewsBot:
             self.storage.set_last_poll(self._report_summary(report))
             return report
 
-        candidates: list[NewsItem] = []
+        local_candidates: list[NewsItem] = []
+        national_candidates: list[NewsItem] = []
         fallback_pool: list[NewsItem] = []
         for item in deduped:
+            if item.scope == "national":
+                min_nat_score = self.settings.national_min_importance_score
+                if min_nat_score > 0 and item.importance_score < min_nat_score:
+                    report.low_importance_skipped += 1
+                    continue
+                national_candidates.append(item)
+                continue
+
             if self.settings.min_importance_score > 0 and item.importance_score < self.settings.min_importance_score:
                 if (
                     self.settings.enable_low_importance_fallback
@@ -300,27 +417,25 @@ class VoronezhNewsBot:
                     fallback_pool.append(item)
                 report.low_importance_skipped += 1
                 continue
-            candidates.append(item)
-
-        # Сначала выбираем самые важные новости, при равенстве — самые свежие
-        candidates.sort(
-            key=lambda item: (item.importance_score, item.published_at or epoch),
-            reverse=True,
-        )
+            local_candidates.append(item)
 
         backup_queue: list[tuple[NewsItem, bool]] = []
+        limit = self.settings.initial_post_limit if not already_initialized else self.settings.max_posts_per_cycle
+        to_publish, leftover = _select_balanced_candidates(
+            local_candidates,
+            national_candidates,
+            limit=limit,
+            recent_posted=recent_posted,
+            national_source_ids=national_source_ids,
+            epoch=epoch,
+        )
         if not already_initialized:
-            limit = self.settings.initial_post_limit
-            to_publish = candidates[:limit]
-            to_seed = candidates[limit:]
             if not dry_run:
-                for item in to_seed:
+                for item in leftover:
                     self.storage.record_item(item, posted=False)
-            report.seeded_skipped += len(to_seed)
+            report.seeded_skipped += len(leftover)
         else:
-            limit = self.settings.max_posts_per_cycle
-            to_publish = candidates[:limit]
-            backup_queue.extend((cand, False) for cand in candidates[limit:])
+            backup_queue.extend((cand, False) for cand in leftover)
 
         idle_ok = False
         if self.settings.enable_low_importance_fallback and fallback_pool:

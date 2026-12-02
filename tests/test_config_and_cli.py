@@ -64,6 +64,9 @@ class ConfigAndCLITests(unittest.TestCase):
                 self.assertEqual(settings.fallback_min_score, -5)
                 self.assertEqual(settings.fallback_idle_minutes, 0)
                 self.assertEqual(settings.max_posts_per_cycle, 1)
+                self.assertTrue(settings.include_national_news)
+                self.assertEqual(settings.national_min_importance_score, 5)
+                self.assertEqual(settings.national_max_age_hours, 24)
 
     def test_quiet_hours_can_be_disabled_or_customized(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,6 +113,8 @@ class ConfigAndCLITests(unittest.TestCase):
         loaded = load_sources(Path("sources.json"))
         ids = {src.id for src in loaded}
         self.assertTrue({"vk_mchs36", "vk_mvd36", "vk_fakel", "vk_buran"}.issubset(ids))
+        national_ids = {src.id for src in loaded if src.scope == "national"}
+        self.assertTrue({"tass", "ria", "interfax", "rg", "rbc"}.issubset(national_ids))
 
     def test_cli_dry_run_with_missing_env_returns_zero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -176,9 +176,60 @@ DEFAULT_SOURCES: tuple[FeedSource, ...] = (
         kind="vk_wall",
         assume_voronezh=True,
     ),
+    FeedSource(
+        id="tass",
+        name="ТАСС",
+        url="https://tass.ru/rss/v2.xml",
+        enabled=True,
+        default_tag="Россия",
+        priority=20,
+        scope="national",
+        assume_voronezh=False,
+    ),
+    FeedSource(
+        id="ria",
+        name="РИА Новости",
+        url="https://ria.ru/export/rss2/archive/index.xml",
+        enabled=True,
+        default_tag="Россия",
+        priority=21,
+        scope="national",
+        assume_voronezh=False,
+    ),
+    FeedSource(
+        id="interfax",
+        name="Интерфакс",
+        url="https://www.interfax.ru/rss.asp",
+        enabled=True,
+        default_tag="Россия",
+        priority=22,
+        scope="national",
+        assume_voronezh=False,
+    ),
+    FeedSource(
+        id="rg",
+        name="Российская газета",
+        url="https://rg.ru/xml/index.xml",
+        enabled=True,
+        default_tag="Россия",
+        priority=23,
+        scope="national",
+        assume_voronezh=False,
+    ),
+    FeedSource(
+        id="rbc",
+        name="РБК",
+        url="https://rssexport.rbc.ru/rbcnews/news/30/full.rss",
+        enabled=True,
+        default_tag="Россия",
+        priority=24,
+        scope="national",
+        assume_voronezh=False,
+    ),
 )
 
 VALID_SCOPES = frozenset({"city", "region", "all"})
+VALID_SOURCE_SCOPES = frozenset({"local", "national"})
 
 
 def load_dotenv(path: Path) -> None:
@@ -300,6 +351,9 @@ class Settings:
     social_vk_url: str = "https://vk.ru/chesno_vrn"
     poll_interval_seconds: int = 600
     voronezh_scope: str = "city"
+    include_national_news: bool = True
+    national_min_importance_score: int = 5
+    national_max_age_hours: int = 24
     min_importance_score: int = 2
     enable_low_importance_fallback: bool = True
     fallback_min_score: int = -5
@@ -423,6 +477,9 @@ def load_settings(
         ),
         poll_interval_seconds=poll_interval,
         voronezh_scope=scope,
+        include_national_news=_parse_bool(os.environ.get("INCLUDE_NATIONAL_NEWS"), True),
+        national_min_importance_score=max(0, int(os.environ.get("NATIONAL_MIN_IMPORTANCE_SCORE", "5"))),
+        national_max_age_hours=max(1, int(os.environ.get("NATIONAL_MAX_AGE_HOURS", "24"))),
         min_importance_score=max(0, int(os.environ.get("MIN_IMPORTANCE_SCORE", "2"))),
         enable_low_importance_fallback=_parse_bool(os.environ.get("ENABLE_LOW_IMPORTANCE_FALLBACK"), True),
         fallback_min_score=int(os.environ.get("FALLBACK_MIN_SCORE", "-5")),
@@ -475,6 +532,9 @@ def load_sources(sources_path: Path | None = None) -> list[FeedSource]:
     for entry in data:
         if not isinstance(entry, dict):
             continue
+        raw_scope = str(entry.get("scope", "local")).strip().lower() or "local"
+        if raw_scope not in VALID_SOURCE_SCOPES:
+            raw_scope = "local"
         sources.append(
             FeedSource(
                 id=str(entry["id"]).strip(),
@@ -485,6 +545,7 @@ def load_sources(sources_path: Path | None = None) -> list[FeedSource]:
                 priority=int(entry.get("priority", 10)),
                 kind=str(entry.get("kind", "rss")).strip() or "rss",
                 assume_voronezh=bool(entry.get("assume_voronezh", False)),
+                scope=raw_scope,
             )
         )
     sources.sort(key=lambda item: item.priority)

@@ -18,6 +18,7 @@ class FeedSource:
     priority: int = 10
     kind: str = "rss"
     assume_voronezh: bool = False
+    scope: str = "local"
 
 
 @dataclass(slots=True)
@@ -36,6 +37,7 @@ class NewsItem:
     categories: list[str] = field(default_factory=list)
     published_at: datetime | None = None
     default_tag: str = "Воронеж"
+    scope: str = "local"
     importance_score: int = 0
     importance_reasons: list[str] = field(default_factory=list)
     is_urgent: bool = False

@@ -151,10 +151,20 @@ _TOPIC_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
     ),
     (("транспорт", "автобус", "маршрут", "трамва", "троллейбус", "вокзал", "электрич", "поезд"), "🏙", "Транспорт"),
     (("хоккей", "буран", "спорт", "футбол", "факел", "матч", "турнир", "чемпион"), "🏙", "Спорт"),
-    (("бизнес", "экономик", "финанс", "инвестиц", "завод", "предприят", "цен"), "🏙", "Экономика"),
-    (("недвижим", "строит", "застрой", "ипотек", "дом"), "🏙", "Строительство"),
+    (
+        ("бизнес", "экономик", "финанс", "инвестиц", "завод", "предприят", "цен",
+         "ставк", "ипотек", "налог", "пенси", "мрот", "выплат", "пособи", "инфляц"),
+        "🏙",
+        "Экономика",
+    ),
+    (("недвижим", "строит", "застрой", "дом"), "🏙", "Строительство"),
     (("благоустр", "парк", "сквер", "набережн", "озелен"), "🏙", "Благоустройство"),
-    (("власт", "политик", "мэр", "губернатор", "дума", "правительств", "бюджет", "прокуратур", "суд"), "📰", "Власть"),
+    (
+        ("власт", "политик", "мэр", "губернатор", "дума", "госдум",
+         "правительств", "президент", "закон", "указ", "бюджет", "прокуратур", "суд"),
+        "📰",
+        "Власть",
+    ),
     (("культур", "театр", "выставк", "концерт", "фестивал", "музе", "праздн"), "🏙", "Культура"),
     (("образован", "школ", "университ", "вгу", "вгту", "вгму", "студент", "ученик"), "🏙", "Образование"),
     (("медицин", "здоров", "больниц", "поликлиник", "врач", "орви", "грипп"), "🏙", "Медицина"),
@@ -249,6 +259,7 @@ _IMPORTANCE_NEGATIVE_TITLE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] =
         -6,
         re.compile(
             r"топ\s+самых\s+читаемых|картина\s+дня|чем\s+запомнил.*недел|"
+            r"что\s+произошло\s+за\s+(?:день|неделю)|главные\s+новости\s+(?:дня|к\s+этому\s+часу)|"
             r"итоги\s+недели|дайджест|гороскоп|открытк|куда\s+сходить|подборк|розыгрыш|промокод"
         ),
     ),
@@ -280,6 +291,112 @@ _IMPORTANCE_NEGATIVE_TITLE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] =
 
 _IMPORTANCE_NEGATIVE_ANY_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
     ("реклама", -6, re.compile(r"\berid\b|рекламн\w*\s+материал|на\s+правах\s+рекламы")),
+)
+
+# Якоря общероссийских новостей федерального масштаба
+_NATIONAL_ANCHOR_PATTERN = re.compile(
+    r"\b(?:"
+    r"путин\w*|мишустин\w*|президент\w*\s+рф|правительств\w*\s+рф|кабмин\w*|"
+    r"госдум\w*|совфед\w*|совет\w*\s+федерации|кремл\w*|"
+    r"центробанк\w*|банк\w*\s+россии|цб(?:\s+рф)?|"
+    r"минфин\w*|минтруд\w*|минздрав\w*|минстро\w*|минпросвещ\w*|минобрнаук\w*|"
+    r"минцифр\w*|минэк\w*|минпромторг\w*|минсельхоз\w*|минтранс\w*|"
+    r"фнс|фссп|фас|роскомнадзор\w*|роспотребнадзор\w*|росреестр\w*|росавиац\w*|ржд|"
+    r"верховн\w*\s+суд\w*|конституционн\w*\s+суд\w*|генпрокуратур\w*|ск\s+россии|мвд\s+россии|мчс\s+россии|"
+    r"в\s+россии|по\s+россии|по\s+всей\s+россии|по\s+всей\s+стране|"
+    r"россиян\w*|граждан\w*\s+рф|жител\w*\s+россии|федеральн\w*|общероссийск\w*|"
+    r"госуслуг\w*|законопроект\w*|подписал\w*\s+закон|принял\w*\s+закон|подписал\w*\s+указ|"
+    r"вступ\w+\s+в\s+силу|мрот|прожиточн\w*\s+минимум|маткапитал\w*|материнск\w*\s+капитал\w*|"
+    r"ключев\w*\s+ставк\w*|индексац\w*|пенси[яиюей]\w*|семейн\w*\s+ипотек\w*|"
+    r"утильсбор\w*|осаго|егэ|огэ"
+    r")\b"
+)
+
+_NATIONAL_CITIZEN_IMPACT_PATTERN = re.compile(
+    r"\b(?:"
+    r"закон\w*|законопроект\w*|указ\w*|госдум\w*|совфед\w*|правительств\w*|путин\w*|мишустин\w*|"
+    r"цб|центробанк\w*|банк\w*\s+россии|ключев\w*\s+ставк\w*|"
+    r"мрот|прожиточн\w*|пенси\w*|индексац\w*|пособи\w*|маткапитал\w*|выплат\w*|льгот\w*|"
+    r"ипотек\w*|налог\w*|ндфл|ндс|тариф\w*|утильсбор\w*|осаго|пдд|штраф\w*|"
+    r"госуслуг\w*|егэ|огэ|в\s+россии|по\s+всей\s+россии|по\s+всей\s+стране|россиян\w*"
+    r")\b"
+)
+
+_NATIONAL_REJECT_SPORTS_PATTERN = re.compile(
+    r"\b(?:"
+    r"матч\w*|турнир\w*|чемпионат\w*|суперлиг\w*|кхл|рпл|нхл|нба|уефа|фифа|"
+    r"лиг\w*\s+чемпионов|куб\w*\s+россии|обыграл\w*|уступил\w*|проиграл\w*|разгромил\w*|"
+    r"серия\s+побед|буллит\w*|волейбол\w*|футбол\w*|хокке[йяю]|теннис\w*|фигурист\w*"
+    r")\b"
+)
+
+_OTHER_REGION_HEADLINE_PATTERN = re.compile(
+    r"\b(?:"
+    r"москв\w*|московск\w*|столичн\w*|собянин\w*|внуково|домодедово|шереметьево|жуковск\w*|"
+    r"петербург\w*|спб|ленинградск\w*|подмосков\w*|беглов\w*|"
+    r"якут\w*|татарстан\w*|казан\w*|краснодар\w*|кубан\w*|сочи|"
+    r"екатеринбург\w*|свердловск\w*|новосибирск\w*|ростов\w*|самар\w*|саратов\w*|"
+    r"омск\w*|перм\w*|челябинск\w*|волгоград\w*|уф[аеу]\b|башкир\w*|"
+    r"калининград\w*|владивосток\w*|хабаровск\w*|иркутск\w*|красноярск\w*|нижегород\w*|"
+    r"белгород\w*|курск\w*|брянск\w*|тул[аеуы]\b|липецк\w*|тамбов\w*"
+    r")\b"
+)
+
+_NATIONAL_POSITIVE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
+    (
+        "власть/законы",
+        3,
+        re.compile(
+            r"\b(?:путин\w*|мишустин\w*|президент\w*\s+рф|правительств\w*|кабмин\w*|"
+            r"госдум\w*|совфед\w*|совет\w*\s+федерации|центробанк\w*|банк\w*\s+россии|цб(?:\s+рф)?|"
+            r"законопроект\w*|подписал\w*\s+закон|принял\w*\s+закон|подписал\w*\s+указ|вступ\w+\s+в\s+силу)\b"
+        ),
+    ),
+    (
+        "экономика/выплаты",
+        3,
+        re.compile(
+            r"\b(?:ключев\w*\s+ставк\w*|"
+            r"мрот|прожиточн\w*\s+минимум|пенси[яиюей]\w*|маткапитал\w*|материнск\w*\s+капитал\w*|"
+            r"пособи[еяй]\w*|индексац\w*|ипотек\w*|налог\w*|ндфл|ндс|утильсбор\w*|"
+            r"инфляц\w*|тариф\w*\s+жкх|осаго|выходн\w*\s+дн\w*|праздничн\w*\s+дн\w*)\b"
+        ),
+    ),
+    (
+        "общероссийские правила",
+        2,
+        re.compile(
+            r"\b(?:в\s+россии|по\s+всей\s+россии|по\s+всей\s+стране|россиян\w*|граждан\w*\s+рф|"
+            r"госуслуг\w*|пдд|егэ|огэ|штраф\w*|новые\s+правила|"
+            r"минфин\w*|минтруд\w*|минздрав\w*|минпросвещ\w*|минцифр\w*|минстрой\w*|"
+            r"фнс|фас|роскомнадзор\w*|роспотребнадзор\w*|верховн\w*\s+суд\w*)\b"
+        ),
+    ),
+    (
+        "крупное событие РФ",
+        2,
+        re.compile(
+            r"\b(?:федеральн\w*\s+(?:бюджет|программ|выплат|льгот|закон)|"
+            r"общероссийск\w*|чрезвычайн\w*\s+ситуац|масштабн\w*\s+сбо\w*)\b"
+        ),
+    ),
+)
+
+_NATIONAL_NEGATIVE_TITLE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
+    (
+        "комментарий/мнение",
+        -4,
+        re.compile(
+            r"\b(?:депутат|сенатор|политолог|аналитик|военкор|эксперт|диетолог|психолог)\b|"
+            r"\b(?:макрон|трамп|байден|шольц|стармер|рубио|эрдоган|орбан)\w*\b|"
+            r"\b(?:наградил\w*|объявил\w*\s+благодарност\w*|вручил\w*\s+(?:верительные\s+грамоты|наград\w*))\b"
+        ),
+    ),
+    (
+        "другой регион",
+        -4,
+        _OTHER_REGION_HEADLINE_PATTERN,
+    ),
 )
 
 
@@ -455,6 +572,52 @@ def is_voronezh_relevant(
     if has_city_signal:
         return True
     return False
+
+
+def is_national_relevant(
+    title: str,
+    summary: str = "",
+    full_text: str = "",
+    categories: list[str] | None = None,
+    *,
+    include_keywords: tuple[str, ...] = (),
+    exclude_keywords: tuple[str, ...] = (),
+) -> bool:
+    """Отбирает общероссийские новости федерального значения (без спорта и локальных ЧП других регионов)."""
+    cats_list = [cat for cat in (categories or []) if cat]
+    cats_folded = _fold_yo(" ".join(cats_list))
+    headline_and_lead = _fold_yo(f"{title}\n{summary}")
+    combined = _fold_yo(f"{title}\n{summary}\n{cats_folded}\n{full_text}")
+
+    for bad in exclude_keywords:
+        if _fold_yo(bad) in combined:
+            return False
+
+    if include_keywords and not any(_fold_yo(kw) in combined for kw in include_keywords):
+        return False
+
+    for _, _, pattern in _IMPORTANCE_NEGATIVE_ANY_RULES:
+        if pattern.search(combined):
+            return False
+
+    if "спорт" in cats_folded or "футбол" in cats_folded or "хоккей" in cats_folded:
+        return False
+    if _NATIONAL_REJECT_SPORTS_PATTERN.search(headline_and_lead):
+        return False
+
+    if "воронеж" in combined:
+        return True
+
+    if not _NATIONAL_ANCHOR_PATTERN.search(combined):
+        return False
+
+    title_folded = _fold_yo(title)
+    if _OTHER_REGION_HEADLINE_PATTERN.search(title_folded) and not _NATIONAL_CITIZEN_IMPACT_PATTERN.search(
+        headline_and_lead
+    ):
+        return False
+
+    return True
 
 
 _RU_INFLECTION_ENDINGS: tuple[str, ...] = (
@@ -977,7 +1140,13 @@ def items_are_similar(
     return False
 
 
-def _match_topic(categories: list[str], title: str, summary: str = "") -> tuple[str, str]:
+def _match_topic(
+    categories: list[str],
+    title: str,
+    summary: str = "",
+    *,
+    item_scope: str = "local",
+) -> tuple[str, str]:
     primary = _fold_yo(" ".join(categories) + " " + title)
     for keywords, emoji, label in _TOPIC_RULES:
         if any(kw in primary for kw in keywords):
@@ -987,16 +1156,28 @@ def _match_topic(categories: list[str], title: str, summary: str = "") -> tuple[
         for keywords, emoji, label in _TOPIC_RULES:
             if any(kw in secondary for kw in keywords):
                 return emoji, label
-    return "📰", "Город"
+    return ("📰", "Россия") if item_scope == "national" else ("📰", "Город")
 
 
-def _pick_emoji(categories: list[str], title: str, summary: str = "") -> str:
-    return _match_topic(categories, title, summary)[0]
+def _pick_emoji(
+    categories: list[str],
+    title: str,
+    summary: str = "",
+    *,
+    item_scope: str = "local",
+) -> str:
+    return _match_topic(categories, title, summary, item_scope=item_scope)[0]
 
 
-def pick_news_topic_label(categories: list[str], title: str, summary: str = "") -> str:
+def pick_news_topic_label(
+    categories: list[str],
+    title: str,
+    summary: str = "",
+    *,
+    item_scope: str = "local",
+) -> str:
     """Возвращает короткое название темы новости для карточки/хэштега."""
-    return _match_topic(categories, title, summary)[1]
+    return _match_topic(categories, title, summary, item_scope=item_scope)[1]
 
 
 def build_hashtags(
@@ -1005,6 +1186,7 @@ def build_hashtags(
     *,
     title: str = "",
     summary: str = "",
+    item_scope: str = "local",
 ) -> list[str]:
     """Формирует список до 3 аккуратных хэштегов без пробелов и спецсимволов."""
     tags: list[str] = []
@@ -1020,15 +1202,23 @@ def build_hashtags(
         seen.add(key)
         tags.append(f"#{cleaned}")
 
-    _add("Воронеж")
+    is_national = item_scope == "national" or _fold_yo(default_tag) == "россия"
+    if is_national:
+        _add("Россия")
+        if "воронеж" in _fold_yo(f"{title}\n{summary}"):
+            _add("Воронеж")
+    else:
+        _add("Воронеж")
     if default_tag:
         _add(default_tag)
     for cat in categories:
         if len(tags) >= 3:
             break
+        if is_national and _fold_yo(cat.strip()) in {"лента новостей", "картина дня"}:
+            continue
         _add(cat)
     if len(tags) < 2 and (title or summary):
-        _add(pick_news_topic_label(categories, title, summary))
+        _add(pick_news_topic_label(categories, title, summary, item_scope=item_scope))
     return tags[:3]
 
 
@@ -1343,8 +1533,9 @@ def score_news_importance(
     categories: list[str] | None = None,
     *,
     cluster_size: int = 1,
+    item_scope: str = "local",
 ) -> tuple[int, list[str]]:
-    """Оценивает важность новости для города (учитывая охват СМИ, темы и анти-спам)."""
+    """Оценивает важность новости для города или страны (учитывая охват СМИ, темы и анти-спам)."""
     title_folded = _fold_yo(title).strip()
     body_folded = _fold_yo(f"{title}\n{summary}\n{' '.join(categories or [])}")
 
@@ -1358,7 +1549,8 @@ def score_news_importance(
         score += 3
         reasons.append("+3:2 СМИ")
 
-    for name, weight, pattern in _IMPORTANCE_POSITIVE_RULES:
+    positive_rules = _NATIONAL_POSITIVE_RULES if item_scope == "national" else _IMPORTANCE_POSITIVE_RULES
+    for name, weight, pattern in positive_rules:
         if pattern.search(body_folded):
             score += weight
             reasons.append(f"+{weight}:{name}")
@@ -1367,6 +1559,15 @@ def score_news_importance(
         if pattern.search(title_folded):
             score += weight
             reasons.append(f"{weight}:{name}")
+
+    if item_scope == "national":
+        is_vrn = "воронеж" in body_folded
+        for name, weight, pattern in _NATIONAL_NEGATIVE_TITLE_RULES:
+            if name == "другой регион" and is_vrn:
+                continue
+            if pattern.search(title_folded):
+                score += weight
+                reasons.append(f"{weight}:{name}")
 
     for name, weight, pattern in _IMPORTANCE_NEGATIVE_ANY_RULES:
         if pattern.search(body_folded):
@@ -1523,7 +1724,12 @@ def format_telegram_post(
     social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:
     """Формирует HTML-сообщение для Telegram в стандарте «ЧЕСТНО | ВРН»."""
-    emoji = "🚨" if item.is_urgent else _pick_emoji(item.categories, item.title, item.summary)
+    item_scope = getattr(item, "scope", "local")
+    emoji = (
+        "🚨"
+        if item.is_urgent
+        else _pick_emoji(item.categories, item.title, item.summary, item_scope=item_scope)
+    )
 
     time_only = ""
     if include_timestamp and item.published_at is not None:
@@ -1538,6 +1744,7 @@ def format_telegram_post(
         item.default_tag,
         title=item.title,
         summary=item.summary,
+        item_scope=item_scope,
     )
     tags_line = f"🏷 {' '.join(tags)}" if tags else ""
 
@@ -1653,7 +1860,12 @@ def format_vk_post(
     social_links: tuple[tuple[str, str], ...] | None = None,
 ) -> str:
     """Формирует текстовый пост для стены сообщества ВКонтакте в стандарте «ЧЕСТНО | ВРН»."""
-    emoji = "🚨" if item.is_urgent else _pick_emoji(item.categories, item.title, item.summary)
+    item_scope = getattr(item, "scope", "local")
+    emoji = (
+        "🚨"
+        if item.is_urgent
+        else _pick_emoji(item.categories, item.title, item.summary, item_scope=item_scope)
+    )
 
     time_only = ""
     if include_timestamp and item.published_at is not None:
@@ -1668,6 +1880,7 @@ def format_vk_post(
         item.default_tag,
         title=item.title,
         summary=item.summary,
+        item_scope=item_scope,
     )
     tags_line = f"🏷 {' '.join(tags)}" if tags else ""
 

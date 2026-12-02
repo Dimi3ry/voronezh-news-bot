@@ -769,6 +769,121 @@ class BotWorkflowTests(unittest.TestCase):
             ["В Воронеже запустили новый автобусный маршрут до микрорайона Шилово"],
         )
 
+    def test_national_news_published_and_balanced_with_voronezh(self) -> None:
+        now = datetime.now(timezone.utc)
+        local_sources = [
+            FeedSource(id="riavrn", name="РИА «Воронеж»", url="https://riavrn.ru/rss/"),
+            FeedSource(
+                id="tass",
+                name="ТАСС",
+                url="https://tass.ru/rss/v2.xml",
+                default_tag="Россия",
+                scope="national",
+            ),
+            FeedSource(
+                id="rg",
+                name="Российская газета",
+                url="https://rg.ru/xml/index.xml",
+                default_tag="Россия",
+                scope="national",
+            ),
+        ]
+        # Уже опубликованы 2 воронежских поста подряд -> теперь должна выйти важная новость страны
+        for idx in (1, 2):
+            self.storage.record_item(
+                NewsItem(
+                    source_id="riavrn",
+                    source_name="РИА «Воронеж»",
+                    title=f"Предыдущая городская новость {idx}",
+                    url=f"https://riavrn.ru/news/prev-{idx}",
+                    canonical_url=f"https://riavrn.ru/news/prev-{idx}",
+                    guid=f"prev-{idx}",
+                    published_at=now - timedelta(hours=idx),
+                ),
+                posted=True,
+                telegram_message_id=idx,
+            )
+
+        local_news = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже на улице Кольцовской отремонтировали остановку",
+            url="https://riavrn.ru/news/bus-stop",
+            canonical_url="https://riavrn.ru/news/bus-stop",
+            guid="bus-stop",
+            published_at=now - timedelta(minutes=10),
+        )
+        nat_important = NewsItem(
+            source_id="tass",
+            source_name="ТАСС",
+            title="Госдума приняла закон о повышении МРОТ и индексации пенсий в России",
+            url="https://tass.ru/ekonomika/99",
+            canonical_url="https://tass.ru/ekonomika/99",
+            guid="nat-99",
+            scope="national",
+            default_tag="Россия",
+            published_at=now - timedelta(minutes=8),
+        )
+        nat_fluff = NewsItem(
+            source_id="rg",
+            source_name="Российская газета",
+            title="Синоптики и психологи рассказали о пользе прогулок в Лиссабоне",
+            url="https://rg.ru/fluff",
+            canonical_url="https://rg.ru/fluff",
+            guid="nat-fluff",
+            scope="national",
+            default_tag="Россия",
+            published_at=now - timedelta(minutes=5),
+        )
+
+        settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@voronezh_news",
+            voronezh_scope="city",
+            include_national_news=True,
+            national_min_importance_score=5,
+            min_importance_score=0,
+            max_posts_per_cycle=1,
+            post_delay_seconds=0.0,
+            quiet_hours_start=None,
+            quiet_hours_end=None,
+            db_path=self.db_path,
+        )
+        tg = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            settings,
+            local_sources,
+            self.storage,
+            _FakeFetcher({"riavrn": [local_news], "tass": [nat_important], "rg": [nat_fluff]}),
+            tg,
+        )
+        report1 = bot.run_once(now_utc=now)
+        self.assertEqual(report1.posted, 1)
+        self.assertEqual(tg.published, [("@voronezh_news", nat_important.title)])
+
+        # На следующем цикле, раз последний пост был общероссийским, в приоритете городская новость Воронежа
+        nat_important_2 = NewsItem(
+            source_id="rg",
+            source_name="Российская газета",
+            title="Путин подписал указ о новых налоговых льготах и выплатах в России",
+            url="https://rg.ru/ukaz-2",
+            canonical_url="https://rg.ru/ukaz-2",
+            guid="nat-100",
+            scope="national",
+            default_tag="Россия",
+            published_at=now - timedelta(minutes=2),
+        )
+        bot2 = VoronezhNewsBot(
+            settings,
+            local_sources,
+            self.storage,
+            _FakeFetcher({"riavrn": [local_news], "rg": [nat_important_2]}),
+            tg,
+        )
+        report2 = bot2.run_once(now_utc=now + timedelta(minutes=1))
+        self.assertEqual(report2.posted, 1)
+        self.assertEqual(tg.published[-1], ("@voronezh_news", local_news.title))
+
 
 if __name__ == "__main__":
     unittest.main()

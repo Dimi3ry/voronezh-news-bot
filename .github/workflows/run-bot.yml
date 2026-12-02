@@ -106,6 +106,9 @@ jobs:
           SOCIAL_MAX_URL: ${{ vars.SOCIAL_MAX_URL || 'https://max.ru/channel_chestno_vrn' }}
           SOCIAL_VK_URL: ${{ vars.SOCIAL_VK_URL || 'https://vk.ru/chesno_vrn' }}
           VORONEZH_SCOPE: ${{ vars.VORONEZH_SCOPE || 'city' }}
+          INCLUDE_NATIONAL_NEWS: ${{ vars.INCLUDE_NATIONAL_NEWS || 'true' }}
+          NATIONAL_MIN_IMPORTANCE_SCORE: ${{ vars.NATIONAL_MIN_IMPORTANCE_SCORE || '5' }}
+          NATIONAL_MAX_AGE_HOURS: ${{ vars.NATIONAL_MAX_AGE_HOURS || '24' }}
           MIN_IMPORTANCE_SCORE: ${{ vars.MIN_IMPORTANCE_SCORE || '2' }}
           ENABLE_LOW_IMPORTANCE_FALLBACK: ${{ vars.ENABLE_LOW_IMPORTANCE_FALLBACK || 'true' }}
           FALLBACK_MIN_SCORE: ${{ vars.FALLBACK_MIN_SCORE || '-5' }}

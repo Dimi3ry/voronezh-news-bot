@@ -481,8 +481,12 @@ class VoronezhNewsBot:
             if hasattr(self.fetcher, "enrich_summary") and (
                 not item.summary.strip()
                 or (
-                    is_location_sensitive_event(item.title, item.summary)
-                    and not has_street_details(f"{item.title}\n{item.summary}\n{item.full_text}")
+                    item.scope != "national"
+                    and is_location_sensitive_event(item.title, item.summary)
+                    and (
+                        not has_street_details(f"{item.title}\n{item.summary}\n{item.full_text}")
+                        or len(item.full_text.strip()) <= len(item.summary.strip()) + 40
+                    )
                 )
             ):
                 self.fetcher.enrich_summary(item)

@@ -12,7 +12,7 @@ import requests
 
 from .media_utils import download_and_prepare_image as _prepare_image
 from .models import NewsItem
-from .text_utils import format_telegram_post
+from .text_utils import addresses_exceed_limit, format_telegram_post
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +244,22 @@ class TelegramClient:
         brand_badge: bool = False,
     ) -> int:
         """Публикует новость в канал с картинкой, фирменной карточкой-заглушкой или текстом."""
-        if send_images:
+        prefer_full_text = addresses_exceed_limit(
+            item,
+            max_length=1024,
+            tz_name=tz_name,
+            include_source=include_source,
+            include_timestamp=include_timestamp,
+            social_links=social_links,
+        )
+        if prefer_full_text:
+            logger.info(
+                "Полный список улиц/домов не помещается в подпись к фото (1024 симв.) "
+                "для %s — отправляю полным текстом.",
+                item.url,
+            )
+
+        if send_images and not prefer_full_text:
             prepared: tuple[bytes, str] | None = (
                 self.download_and_prepare_image(item.image_url, brand_badge=brand_badge) if item.image_url else None
             )

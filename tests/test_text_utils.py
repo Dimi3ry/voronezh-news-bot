@@ -540,6 +540,62 @@ class TextUtilsTests(unittest.TestCase):
         self.assertIn("#Россия", vk_post)
         self.assertNotIn("#Воронеж", vk_post)
 
+    def test_preserves_all_streets_and_houses_in_telegram_and_vk(self) -> None:
+        address_lines = "\n".join(
+            [
+                "Ограничение коснётся следующих адресов:",
+                "· бульвар Победы: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30;",
+                "· проспект Московский: 117, 119, 121, 123, 125, 127, 129/1, 131;",
+                "· улица 60 Армии: 22А, 22Б, 24а, 26, 28, 29, 31, 33, 35, 37;",
+                "· улица Владимира Невского: 13, 15, 17, 19, 21, 23, 25/1, 27, 29/1, "
+                "31, 33, 35, 38, 40, 44, 48, 55, 73;",
+                "· улица Генерала Лизюкова: 66, 70, 72, 74, 76, 78, 80, 97, 99, 101, 103, 105;",
+                "· улица Шукшина: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 46.",
+            ]
+        )
+        # Вариант <= 1024 символов: даже при длинном анонсе адреса целиком помещаются в подпись к фото (ужимая анонс)
+        medium_item = NewsItem(
+            source_id="gorcom36",
+            source_name="Горком36",
+            title="Из-за аварии без холодной воды остаются 6 улиц Воронежа",
+            url="https://gorcom36.ru/news/1",
+            canonical_url="https://gorcom36.ru/news/1",
+            guid="g-med",
+            summary=(
+                "Рабочие водоканала занимаются ликвидацией повреждения на водоводе. " * 6
+            ).strip(),
+            full_text=address_lines,
+            is_urgent=True,
+        )
+        tg_1024 = format_telegram_post(medium_item, max_length=1024)
+        self.assertLessEqual(len(tg_1024), 1024)
+        self.assertIn("#ЖКХ", tg_1024)
+        self.assertIn("бульвар Победы: 2, 4, 6", tg_1024)
+        self.assertIn("улица Шукшина:", tg_1024)
+        self.assertIn("44, 46.", tg_1024)
+
+        # Вариант > 1024 символов: в 4096 и ВК вмещаются вообще все улицы и номера домов
+        many_streets = address_lines + "\n" + "\n".join(
+            f"· улица Тестовая-{idx}: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24;"
+            for idx in range(1, 12)
+        ) + "\n· улица Финальная: 101, 103, 105, 107, 109."
+        huge_item = NewsItem(
+            source_id="gorcom36",
+            source_name="Горком36",
+            title="Из-за аварии без воды остаются 18 улиц Воронежа",
+            url="https://gorcom36.ru/news/2",
+            canonical_url="https://gorcom36.ru/news/2",
+            guid="g-huge",
+            summary="Рабочие устраняют повреждение на водоводе.",
+            full_text=many_streets,
+            is_urgent=True,
+        )
+        tg_4096 = format_telegram_post(huge_item, max_length=4096)
+        vk_full = format_vk_post(huge_item)
+        self.assertIn("улица Тестовая-11:", tg_4096)
+        self.assertIn("улица Финальная: 101, 103, 105, 107, 109.", tg_4096)
+        self.assertIn("улица Финальная: 101, 103, 105, 107, 109.", vk_full)
+
 
 if __name__ == "__main__":
     unittest.main()

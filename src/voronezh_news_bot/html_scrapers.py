@@ -309,11 +309,19 @@ def enrich_item_summary(
     timeout: int = 15,
 ) -> None:
     """Догружает описание и полный текст со страницы новости (включая адреса/улицы)."""
+    if not item.url.startswith(("http://", "https://")):
+        return
+    if item.source_id.startswith("vk_") or "://vk.com/" in item.url or "://vk.ru/" in item.url:
+        return
+
     need_summary = not item.summary.strip()
+    is_short_rss_body = len(item.full_text.strip()) <= len(item.summary.strip()) + 40
     need_streets = (
-        not item.full_text.strip()
-        and is_location_sensitive_event(item.title, item.summary)
-        and not has_street_details(f"{item.title}\n{item.summary}")
+        is_location_sensitive_event(item.title, item.summary)
+        and (
+            (not item.full_text.strip() and not has_street_details(f"{item.title}\n{item.summary}"))
+            or is_short_rss_body
+        )
     )
     if not need_summary and not need_streets:
         return
@@ -324,8 +332,12 @@ def enrich_item_summary(
         page_html = resp.text[:250000]
 
         paragraphs = extract_article_paragraphs(page_html)
-        if paragraphs and not item.full_text.strip():
-            item.full_text = "\n".join(paragraphs[:40])
+        if paragraphs:
+            joined_paragraphs = "\n".join(paragraphs[:40])
+            if not item.full_text.strip() or (
+                need_streets and len(joined_paragraphs) > len(item.full_text.strip())
+            ):
+                item.full_text = joined_paragraphs
 
         if need_summary:
             m = _RE_META_DESC.search(page_html[:50000]) or _RE_META_DESC_REV.search(page_html[:50000])

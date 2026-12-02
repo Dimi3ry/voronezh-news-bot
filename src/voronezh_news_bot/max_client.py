@@ -283,7 +283,7 @@ class MaxClient:
         """Публикует новость в канал MAX с фото, брендированной карточкой или текстом."""
         html_text = format_telegram_post(
             item,
-            max_length=3500,
+            max_length=3900,
             tz_name=tz_name,
             include_source=include_source,
             include_timestamp=include_timestamp,

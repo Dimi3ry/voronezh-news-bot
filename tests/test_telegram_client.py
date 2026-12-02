@@ -151,6 +151,36 @@ class TelegramClientTests(unittest.TestCase):
         self.assertTrue(url.endswith("/sendPhoto"))
         self.assertEqual(files["photo"][0], "news_card.jpg")
 
+    def test_sends_full_text_instead_of_truncating_long_street_list_in_photo_caption(self) -> None:
+        long_streets = "По следующим адресам отключат воду:\n" + "\n".join(
+            f"· улица Тестовая-{idx}: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20;"
+            for idx in range(1, 16)
+        ) + "\n· улица Крайняя: 95, 97, 99."
+        session = _FakeSession(
+            get_responses=[],
+            post_responses=[_FakeResponse(200, json_data={"ok": True, "result": {"message_id": 202}})],
+        )
+        client = TelegramClient("123:ABC", session=session)
+        item = NewsItem(
+            source_id="gorcom36",
+            source_name="Горком36",
+            title="Из-за аварии без холодной воды остаются 16 улиц Воронежа",
+            url="https://gorcom36.ru/news/202",
+            canonical_url="https://gorcom36.ru/news/202",
+            guid="202",
+            summary="Специалисты ведут ремонтные работы.",
+            full_text=long_streets,
+            image_url="https://gorcom36.ru/photo.jpg",
+            is_urgent=True,
+        )
+        msg_id = client.publish_news_item("@voronezh_test", item)
+        self.assertEqual(msg_id, 202)
+        self.assertEqual(len(session.post_calls), 1)
+        url, data, _ = session.post_calls[0]
+        self.assertTrue(url.endswith("/sendMessage"))
+        self.assertIn("улица Тестовая-15:", data["text"])
+        self.assertIn("улица Крайняя: 95, 97, 99.", data["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

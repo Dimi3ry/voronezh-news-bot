@@ -142,13 +142,14 @@ _TOPIC_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
         "🚨",
         "Происшествия",
     ),
-    (("дтп", "авар", "столкнов", "гибдд", "сбил", "врезал"), "🚨", "ДТП"),
-    (("перекро", "перекрыт", "проезд", "движен", "светофор", "дорог", "мост", "разметк"), "🚨", "Дороги"),
     (
-        ("жкх", "отоплен", "водоснаб", "котельн", "теплосет", "тепло", "без воды", "без света", "отключ", "рвк"),
+        ("жкх", "отоплен", "водоснаб", "водовод", "котельн", "теплосет", "тепло",
+         "холодной воды", "горячей воды", "без воды", "без света", "отключ", "рвк"),
         "🏙",
         "ЖКХ",
     ),
+    (("дтп", "авар", "столкнов", "гибдд", "сбил", "врезал"), "🚨", "ДТП"),
+    (("перекро", "перекрыт", "проезд", "движен", "светофор", "дорог", "мост", "разметк"), "🚨", "Дороги"),
     (("транспорт", "автобус", "маршрут", "трамва", "троллейбус", "вокзал", "электрич", "поезд"), "🏙", "Транспорт"),
     (("хоккей", "буран", "спорт", "футбол", "факел", "матч", "турнир", "чемпион"), "🏙", "Спорт"),
     (
@@ -1446,8 +1447,8 @@ def _street_name_keys(text: str) -> set[str]:
     return keys
 
 
-def _trim_address_intro(chunk: str, max_len: int) -> str:
-    if len(chunk) <= max_len:
+def _trim_address_intro(chunk: str, max_len: int | None) -> str:
+    if max_len is None or len(chunk) <= max_len:
         return chunk
     lead_m = _RE_ADDRESS_LEAD.match(chunk)
     if lead_m:
@@ -1457,12 +1458,15 @@ def _trim_address_intro(chunk: str, max_len: int) -> str:
     return chunk
 
 
+_RE_ADDR_TOKENS = re.compile(r"\d+[а-яёa-z]?(?:/\d+[а-яёa-z]?)?", re.IGNORECASE)
+
+
 def extract_street_snippet(
     text: str,
     *,
     title: str = "",
     exclude_seen_text: str = "",
-    max_len: int = 260,
+    max_len: int | None = 260,
 ) -> str:
     """Извлекает из текста конкретные улицы и адреса, которых ещё нет в заголовке и показанном анонсе."""
     if not text or not text.strip():
@@ -1471,6 +1475,7 @@ def extract_street_snippet(
     seen_text = f"{title}\n{exclude_seen_text}"
     seen_keys = _street_name_keys(seen_text)
     seen_has_houses = bool(_RE_HOUSE_NUMBERS.search(seen_text))
+    seen_house_tokens = set(_RE_ADDR_TOKENS.findall(_fold_yo(seen_text)))
     title_folded = _fold_yo(title.strip())
 
     raw_chunks: list[str] = []
@@ -1495,28 +1500,31 @@ def extract_street_snippet(
 
         chunk_has_streets = has_street_details(chunk)
         is_bullet_addr = expect_address_continuation and (
-            chunk.startswith(("•", "-", "—")) or bool(re.search(r"\d+", chunk))
+            chunk.startswith(("•", "·", "-", "—", "*", "▪")) or bool(re.search(r"\d+", chunk))
         )
         if not chunk_has_streets and not is_bullet_addr:
             expect_address_continuation = False
             continue
 
         chunk_keys = _street_name_keys(chunk)
+        chunk_tokens = set(_RE_ADDR_TOKENS.findall(chunk_folded))
         adds_new_street = bool(chunk_keys - seen_keys)
         adds_houses = bool(_RE_HOUSE_NUMBERS.search(chunk)) and not seen_has_houses
-        if not adds_new_street and not adds_houses and not is_bullet_addr:
-            expect_address_continuation = chunk.endswith(":")
+        adds_new_house_numbers = bool(chunk_keys & seen_keys) and bool(chunk_tokens - seen_house_tokens)
+        if not adds_new_street and not adds_houses and not adds_new_house_numbers and not is_bullet_addr:
+            expect_address_continuation = chunk.endswith((":", ";"))
             continue
 
         compact = _trim_address_intro(chunk, max_len)
         seen_chunks.add(chunk_folded)
         seen_keys.update(chunk_keys)
+        seen_house_tokens.update(chunk_tokens)
         if _RE_HOUSE_NUMBERS.search(compact):
             seen_has_houses = True
         selected.append(compact)
-        expect_address_continuation = chunk.endswith(":")
+        expect_address_continuation = chunk.endswith((":", ";"))
 
-        if sum(len(item) for item in selected) >= max_len:
+        if max_len is not None and sum(len(item) for item in selected) >= max_len:
             break
 
     if not selected:
@@ -1524,6 +1532,8 @@ def extract_street_snippet(
 
     joined = " ".join(selected)
     joined = re.sub(r"\s{2,}", " ", joined).strip()
+    if max_len is None:
+        return joined
     return truncate_text(joined, max_len)
 
 
@@ -1641,26 +1651,69 @@ def _prepare_summary_and_addresses(
     item: NewsItem,
     *,
     raw_title: str,
-    include_source: bool,
-    summary_budget: int,
-    address_budget: int,
-) -> tuple[str, str]:
+    avail_body: int,
+    summary_cap: int,
+    escape_html: bool = True,
+) -> tuple[str, str, bool]:
+    """Подбирает анонс и полный список улиц/домов с приоритетом на полноту адресов.
+
+    Возвращает (shown_summary, address_snippet, addresses_truncated).
+    """
     summary_clean = item.summary.strip()
     if summary_clean:
         summary_clean = clean_media_boilerplate(summary_clean)
     summary_clean = _strip_leading_title_duplicate(summary_clean, raw_title)
 
+    summary_budget = min(summary_cap, max(0, avail_body))
     shown_summary = truncate_text(summary_clean, summary_budget) if (summary_clean and summary_budget >= 40) else ""
     if shown_summary:
         shown_summary = _split_into_paragraphs(shown_summary)
+
     combined_source = "\n".join(part for part in (item.summary, item.full_text) if part and part.strip())
-    address_snippet = extract_street_snippet(
+    full_addresses = extract_street_snippet(
         combined_source,
         title=raw_title,
         exclude_seen_text=shown_summary,
-        max_len=address_budget,
+        max_len=None,
     )
-    return shown_summary, address_snippet
+    if not full_addresses:
+        return shown_summary, "", False
+
+    def _rendered_len(txt: str) -> int:
+        return len(html.escape(txt, quote=False)) if escape_html else len(txt)
+
+    # Сначала резервируем место под полный блок адресов «📍 ...», при необходимости ужимая анонс
+    addr_block_len = 2 + _rendered_len(full_addresses)
+    if shown_summary and addr_block_len + _rendered_len(shown_summary) + 2 > avail_body:
+        rem_summary = avail_body - addr_block_len - 2
+        if rem_summary >= 40 and summary_clean:
+            shown_summary = truncate_text(summary_clean, min(summary_budget, rem_summary))
+            if shown_summary:
+                shown_summary = _split_into_paragraphs(shown_summary)
+            full_addresses = extract_street_snippet(
+                combined_source,
+                title=raw_title,
+                exclude_seen_text=shown_summary,
+                max_len=None,
+            ) or full_addresses
+        else:
+            shown_summary = ""
+            full_addresses = extract_street_snippet(
+                combined_source,
+                title=raw_title,
+                exclude_seen_text="",
+                max_len=None,
+            ) or full_addresses
+
+    summary_overhead = (_rendered_len(shown_summary) + 2) if shown_summary else 0
+    addr_budget = max(0, avail_body - summary_overhead - 2)
+    address_snippet = (
+        truncate_text(full_addresses, addr_budget)
+        if len(full_addresses) > addr_budget
+        else full_addresses
+    )
+    addresses_truncated = len(address_snippet) < len(full_addresses)
+    return shown_summary, address_snippet, addresses_truncated
 
 
 DEFAULT_SOCIAL_LINKS: tuple[tuple[str, str], ...] = (
@@ -1793,14 +1846,13 @@ def format_telegram_post(
     if avail_body < 40:
         return _join_sections(header, footer)
 
-    summary_budget = min(380, avail_body)
-    address_budget = min(260, max(0, avail_body - 80))
-    shown_summary, address_snippet = _prepare_summary_and_addresses(
+    summary_cap = 380 if max_length <= 1024 else 900
+    shown_summary, address_snippet, _ = _prepare_summary_and_addresses(
         item,
         raw_title=raw_title,
-        include_source=include_source,
-        summary_budget=summary_budget,
-        address_budget=address_budget,
+        avail_body=avail_body,
+        summary_cap=summary_cap,
+        escape_html=True,
     )
 
     address_block = (
@@ -1808,24 +1860,6 @@ def format_telegram_post(
         if address_snippet
         else ""
     )
-    if address_block and shown_summary:
-        remaining_for_summary = avail_body - len(address_block) - 4
-        if remaining_for_summary < len(shown_summary):
-            if remaining_for_summary >= 40:
-                shown_summary, address_snippet = _prepare_summary_and_addresses(
-                    item,
-                    raw_title=raw_title,
-                    include_source=include_source,
-                    summary_budget=remaining_for_summary,
-                    address_budget=address_budget,
-                )
-                address_block = (
-                    f"📍 {html.escape(address_snippet, quote=False)}"
-                    if address_snippet
-                    else ""
-                )
-            else:
-                shown_summary = ""
 
     escaped_summary = html.escape(shown_summary, quote=False) if shown_summary else ""
     while (
@@ -1850,10 +1884,60 @@ def format_telegram_post(
     return result
 
 
+def addresses_exceed_limit(
+    item: NewsItem,
+    *,
+    max_length: int = 1024,
+    tz_name: str = "Europe/Moscow",
+    include_source: bool = False,
+    include_timestamp: bool = False,
+    social_links: tuple[tuple[str, str], ...] | None = None,
+) -> bool:
+    """Проверяет, вынужден ли пост с фото обрезать полный список улиц и домов из-за лимита max_length."""
+    full_post = format_telegram_post(
+        item,
+        max_length=4096,
+        tz_name=tz_name,
+        include_source=include_source,
+        include_timestamp=include_timestamp,
+        social_links=social_links,
+    )
+    if len(full_post) <= max_length:
+        return False
+
+    raw_title = clean_editorial_title(item.title) or item.title.strip()
+    combined_source = "\n".join(part for part in (item.summary, item.full_text) if part and part.strip())
+    full_addresses = extract_street_snippet(
+        combined_source,
+        title=raw_title,
+        exclude_seen_text="",
+        max_len=None,
+    )
+    if not full_addresses:
+        return False
+
+    limited_post = format_telegram_post(
+        item,
+        max_length=max_length,
+        tz_name=tz_name,
+        include_source=include_source,
+        include_timestamp=include_timestamp,
+        social_links=social_links,
+    )
+    # Если без обрезки адресов в 1024-символьной подписи не поместился весь перечень улиц/домов
+    plain_limited = strip_html(limited_post)
+    plain_full = strip_html(full_post)
+    addr_match_full = re.search(r"📍\s*(.+)", plain_full)
+    if not addr_match_full:
+        return False
+    addr_line_full = addr_match_full.group(1).strip()
+    return addr_line_full not in plain_limited
+
+
 def format_vk_post(
     item: NewsItem,
     *,
-    max_length: int = 3500,
+    max_length: int = 8000,
     tz_name: str = "Europe/Moscow",
     include_source: bool = False,
     include_timestamp: bool = False,
@@ -1906,12 +1990,14 @@ def format_vk_post(
     raw_title = clean_editorial_title(item.title) or item.title.strip()
     header = f"{emoji} {raw_title}"
 
-    shown_summary, address_snippet = _prepare_summary_and_addresses(
+    footer_sep = f"\n\n{footer}" if footer else ""
+    avail_body = max(200, max_length - len(header) - len(footer_sep) - 2)
+    shown_summary, address_snippet, _ = _prepare_summary_and_addresses(
         item,
         raw_title=raw_title,
-        include_source=include_source,
-        summary_budget=1000,
-        address_budget=500,
+        avail_body=avail_body,
+        summary_cap=1000,
+        escape_html=False,
     )
 
     sections = [header]

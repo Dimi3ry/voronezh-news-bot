@@ -21,7 +21,7 @@ from .text_utils import (
     normalize_url,
     strip_html,
 )
-from .vk_client import fetch_vk_wall_source
+from .vk_client import VKError, fetch_vk_wall_source
 
 logger = logging.getLogger(__name__)
 
@@ -238,13 +238,22 @@ class RSSFetcher:
                 logger.debug("Пропускаю VK-источник %s: не настроен VK токен", source.id)
                 return []
             token = self._vk_token_getter()
-            return fetch_vk_wall_source(
-                self._session,
-                token,
-                source,
-                api_version=self._vk_api_version,
-                timeout=self.timeout,
-            )
+            try:
+                return fetch_vk_wall_source(
+                    self._session,
+                    token,
+                    source,
+                    api_version=self._vk_api_version,
+                    timeout=self.timeout,
+                )
+            except VKError as exc:
+                if exc.code == 27:
+                    logger.warning(
+                        "Пропускаю VK-источник %s: ключ сообщества не может читать чужие стены (код 27).",
+                        source.id,
+                    )
+                    return []
+                raise
         req_headers: dict[str, str] = {}
         cached = self._cache_headers.get(source.url)
         if cached:

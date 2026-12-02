@@ -427,6 +427,51 @@ class VKClientTests(unittest.TestCase):
         self.assertEqual(items[0].image_url, "https://img/big.jpg")
         self.assertEqual(items[0].url, "https://vk.com/wall-100_2")
 
+    def test_community_token_auto_resolves_group_and_skips_vk_wall_error_27(self) -> None:
+        from voronezh_news_bot.cli import _build_vk_client
+        from voronezh_news_bot.config import Settings
+        from voronezh_news_bot.rss_fetcher import RSSFetcher
+
+        sess = _FakeVKSession(
+            get_responses=[],
+            post_responses=[
+                _FakeResp(json_data={"error": {"error_code": 27, "error_msg": "Group auth"}}),
+                _FakeResp(json_data={"response": {"groups": [{"id": 555777, "name": "ЧЕСТНО | ВРН"}]}}),
+                _FakeResp(json_data={"response": {"post_id": 91}}),
+            ],
+        )
+        client = VKClient("comm_tok", "chesno_vrn", session=sess)
+        self.assertEqual(client.resolve_group_id(), 555777)
+        self.assertEqual(client.post_text("Пост от сообщества"), 91)
+
+        settings = Settings(
+            telegram_bot_token="123:TEST",
+            telegram_channel_id="@chestno_vrn",
+            vk_community_token="comm_tok",
+        )
+        built = _build_vk_client(settings)
+        self.assertIsNotNone(built)
+        assert built is not None
+        self.assertEqual(built.access_token, "comm_tok")
+        self.assertIsNone(built.token_manager)
+
+        fetcher_sess = _FakeVKSession(
+            get_responses=[],
+            post_responses=[
+                _FakeResp(json_data={"error": {"error_code": 27, "error_msg": "Group auth"}}),
+            ],
+        )
+        fetcher_sess.headers = {}
+        fetcher = RSSFetcher(session=fetcher_sess, vk_token_getter=lambda: "comm_tok")
+        vk_src = FeedSource(
+            id="vk_rvk",
+            name="ВК РВК",
+            url="https://vk.com/rvkvoronezh",
+            kind="vk_wall",
+            assume_voronezh=True,
+        )
+        self.assertEqual(fetcher.fetch_source(vk_src), [])
+
 
 if __name__ == "__main__":
     unittest.main()

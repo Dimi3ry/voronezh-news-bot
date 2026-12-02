@@ -379,7 +379,7 @@ class VKClient:
     def __init__(
         self,
         access_token: str | None,
-        group_id: int | str | None = "",
+        group_id: int | str,
         *,
         api_version: str = "5.199",
         timeout: int = 20,
@@ -389,7 +389,7 @@ class VKClient:
         token_manager: VKIDTokenManager | None = None,
     ) -> None:
         self.access_token = (access_token or "").strip()
-        self.raw_group_id = "" if group_id is None else str(group_id).strip()
+        self.raw_group_id = str(group_id).strip()
         self.api_version = api_version.strip() or "5.199"
         self.timeout = timeout
         self.api_base = api_base.rstrip("/")
@@ -460,17 +460,6 @@ class VKClient:
 
         raise VKError(f"Не удалось выполнить VK API {method}: {last_exc}")
 
-    def _get_group_via_community_token(self, group_id: int | str | None = None) -> dict[str, Any] | None:
-        params = {"group_id": group_id} if group_id else {}
-        groups = self._call("groups.getById", params)
-        if isinstance(groups, dict) and "groups" in groups:
-            items = groups["groups"]
-        elif isinstance(groups, list):
-            items = groups
-        else:
-            items = []
-        return dict(items[0]) if items else None
-
     def resolve_group_id(self) -> int:
         """Возвращает положительный числовой ID сообщества ВКонтакте."""
         if self._resolved_group_id is not None:
@@ -482,29 +471,12 @@ class VKClient:
             raw = path.split("/", 1)[0]
         raw = raw.lstrip("@").strip()
 
-        if not raw:
-            info = self._get_group_via_community_token()
-            if not info or not info.get("id"):
-                raise VKError("Не удалось определить ID сообщества по ключу доступа ВК; задайте VK_GROUP_ID.")
-            self._resolved_group_id = abs(int(info["id"]))
-            return self._resolved_group_id
-
         m = _RE_GROUP_NUMERIC.match(raw)
         if m:
             self._resolved_group_id = int(m.group(1))
             return self._resolved_group_id
 
-        try:
-            resolved = self._call("utils.resolveScreenName", {"screen_name": raw})
-        except VKError as exc:
-            if exc.code != 27:
-                raise
-            info = self._get_group_via_community_token(raw) or self._get_group_via_community_token()
-            if info and info.get("id"):
-                self._resolved_group_id = abs(int(info["id"]))
-                return self._resolved_group_id
-            raise
-
+        resolved = self._call("utils.resolveScreenName", {"screen_name": raw})
         if not isinstance(resolved, dict) or resolved.get("type") not in {"group", "page", "event"}:
             raise VKError(f"Не удалось определить ID сообщества ВКонтакте по адресу {self.raw_group_id!r}")
         self._resolved_group_id = abs(int(resolved["object_id"]))
@@ -513,8 +485,14 @@ class VKClient:
     def check_connection(self) -> dict[str, Any]:
         """Проверяет токен и доступ к целевому сообществу."""
         gid = self.resolve_group_id()
-        info = self._get_group_via_community_token(gid)
-        return info if info is not None else {"id": gid}
+        groups = self._call("groups.getById", {"group_id": gid})
+        if isinstance(groups, dict) and "groups" in groups:
+            items = groups["groups"]
+        elif isinstance(groups, list):
+            items = groups
+        else:
+            items = []
+        return dict(items[0]) if items else {"id": gid}
 
     def check_photo_upload_permission(self) -> bool:
         """Проверяет право токена запрашивать сервер загрузки фото для стены сообщества."""

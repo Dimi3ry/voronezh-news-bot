@@ -94,7 +94,6 @@ jobs:
           ALERT_ON_ERRORS: ${{ vars.ALERT_ON_ERRORS || 'true' }}
           SOURCE_ALERT_THRESHOLD: ${{ vars.SOURCE_ALERT_THRESHOLD || '3' }}
           VK_ACCESS_TOKEN: ${{ secrets.VK_ACCESS_TOKEN }}
-          VK_COMMUNITY_TOKEN: ${{ secrets.VK_COMMUNITY_TOKEN }}
           VK_CLIENT_ID: ${{ secrets.VK_CLIENT_ID || vars.VK_CLIENT_ID || '' }}
           VK_REFRESH_TOKEN: ${{ secrets.VK_REFRESH_TOKEN }}
           VK_DEVICE_ID: ${{ secrets.VK_DEVICE_ID }}

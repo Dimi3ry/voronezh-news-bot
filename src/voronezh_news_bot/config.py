@@ -286,7 +286,6 @@ class Settings:
     alert_on_errors: bool = True
     source_alert_threshold: int = 3
     vk_access_token: str | None = None
-    vk_community_token: str | None = None
     vk_group_id: str | None = None
     vk_api_version: str = "5.199"
     vk_client_id: str | None = None
@@ -396,7 +395,6 @@ def load_settings(
         alert_on_errors=_parse_bool(os.environ.get("ALERT_ON_ERRORS"), True),
         source_alert_threshold=max(1, int(os.environ.get("SOURCE_ALERT_THRESHOLD", "3"))),
         vk_access_token=os.environ.get("VK_ACCESS_TOKEN", "").strip() or None,
-        vk_community_token=os.environ.get("VK_COMMUNITY_TOKEN", "").strip() or None,
         vk_group_id=os.environ.get("VK_GROUP_ID", "").strip() or None,
         vk_api_version=os.environ.get("VK_API_VERSION", "5.199").strip() or "5.199",
         vk_client_id=os.environ.get("VK_CLIENT_ID", "").strip() or None,

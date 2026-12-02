@@ -233,45 +233,27 @@ def _build_vk_token_getter(settings: Settings, storage: NewsStorage | None = Non
 
 
 def _build_vk_client(settings: Settings, storage: NewsStorage | None = None) -> VKClient | None:
-    if settings.vk_community_token:
-        return VKClient(
-            settings.vk_community_token,
-            settings.vk_group_id or "",
-            api_version=settings.vk_api_version,
-            timeout=settings.http_timeout_seconds,
-            proxy_url=settings.proxy_url,
-            token_manager=None,
-        )
+    if not settings.vk_group_id:
+        return None
     token_manager = _build_vk_token_manager(settings, storage)
-    if token_manager is not None:
-        if not settings.vk_group_id:
-            return None
-        return VKClient(
-            settings.vk_access_token,
-            settings.vk_group_id,
-            api_version=settings.vk_api_version,
-            timeout=settings.http_timeout_seconds,
-            proxy_url=settings.proxy_url,
-            token_manager=token_manager,
-        )
-    if settings.vk_access_token:
-        return VKClient(
-            settings.vk_access_token,
-            settings.vk_group_id or "",
-            api_version=settings.vk_api_version,
-            timeout=settings.http_timeout_seconds,
-            proxy_url=settings.proxy_url,
-            token_manager=None,
-        )
-    return None
+    if not settings.vk_access_token and token_manager is None:
+        return None
+    return VKClient(
+        settings.vk_access_token,
+        settings.vk_group_id,
+        api_version=settings.vk_api_version,
+        timeout=settings.http_timeout_seconds,
+        proxy_url=settings.proxy_url,
+        token_manager=token_manager,
+    )
 
 
 def _cmd_check_vk(settings: Settings, storage: NewsStorage) -> int:
     client = _build_vk_client(settings, storage)
     if client is None:
         print(
-            "Не заданы учётные данные ВК "
-            "(VK_COMMUNITY_TOKEN / VK_ACCESS_TOKEN либо VK_CLIENT_ID + VK_REFRESH_TOKEN + VK_DEVICE_ID + VK_GROUP_ID).",
+            "Не задан VK_GROUP_ID и/или учётные данные ВК "
+            "(VK_CLIENT_ID + VK_REFRESH_TOKEN + VK_DEVICE_ID либо VK_ACCESS_TOKEN).",
             file=sys.stderr,
         )
         return 2
@@ -281,16 +263,10 @@ def _cmd_check_vk(settings: Settings, storage: NewsStorage) -> int:
         print(f"Ошибка проверки ВКонтакте: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Сообщество ВК: {info.get('name', settings.vk_group_id or info.get('id'))} (id={info.get('id')})")
+    print(f"Сообщество ВК: {info.get('name', settings.vk_group_id)} (id={info.get('id')})")
     try:
         has_photo_upload = client.check_photo_upload_permission()
     except VKError as exc:
-        if exc.code == 27:
-            print(
-                "ПРЕДУПРЕЖДЕНИЕ: загрузка фото на стену ВК недоступна с ключом сообщества (код 27) — "
-                "при поддержке wall.post посты будут публиковаться текстом."
-            )
-            return 0
         print(
             f"ПРЕДУПРЕЖДЕНИЕ: загрузка фото на стену ВК недоступна ({exc}). "
             "Проверьте, что при получении токена выдано право photos.",

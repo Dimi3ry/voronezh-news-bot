@@ -1731,6 +1731,25 @@ def _choose_preferred_body(item: NewsItem, raw_title: str) -> str:
     return summary_clean
 
 
+def extract_complete_news_lead(
+    item: NewsItem,
+    *,
+    raw_title: str = "",
+    max_len: int = 500,
+) -> str:
+    """Возвращает связный лид новости из целых предложений для карточки и предпросмотра."""
+    title_ref = raw_title or clean_editorial_title(item.title) or item.title.strip()
+    body = _choose_preferred_body(item, title_ref)
+    if not body:
+        return ""
+    return _fit_complete_sentences(body, max_len)
+
+
+def split_complete_sentences(text: str) -> list[str]:
+    """Делит текст на законченные предложения с учётом русских сокращений."""
+    return _split_sentences(_drop_incomplete_trailing_fragment(text))
+
+
 def _split_into_paragraphs(text: str, *, min_len_for_split: int = 165) -> str:
     """Разбивает длинный сплошной анонс на 2 абзаца по границе предложения для лёгкого чтения."""
     cleaned = text.strip()

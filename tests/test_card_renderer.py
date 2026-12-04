@@ -6,11 +6,12 @@ import io
 import unittest
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from voronezh_news_bot.card_renderer import (
     _BUNDLED_FONTS_DIR,
     _load_font,
+    _wrap_complete_sentences,
     apply_brand_badge_to_photo,
     render_news_card,
 )
@@ -117,6 +118,40 @@ class CardRendererTests(unittest.TestCase):
         assert card is not None
         with Image.open(io.BytesIO(card)) as img:
             self.assertEqual(img.size, (1200, 675))
+
+    def test_wrap_complete_sentences_avoids_mid_sentence_ellipsis_on_card(self) -> None:
+        img = Image.new("RGB", (1200, 675))
+        draw = ImageDraw.Draw(img)
+        font_sub = _load_font(25, bold=False)
+        lead = (
+            "В Воронеже с 7 декабря изменится схема движения автобуса № 71 по центру города. "
+            "Из маршрута исключат несколько улиц. "
+            "Третье длинное предложение добавлено специально чтобы не поместиться в три строки "
+            "и не обрываться многоточием посередине."
+        )
+        lines = _wrap_complete_sentences(draw, lead, font_sub, max_width=1050, max_lines=3)
+        self.assertGreaterEqual(len(lines), 1)
+        self.assertLessEqual(len(lines), 3)
+        joined = " ".join(lines)
+        self.assertNotIn("…", joined)
+        self.assertTrue(joined.endswith("."))
+
+        # И при коротком/оборванном summary в карточку подтягивается связный лид из full_text
+        item = NewsItem(
+            source_id="moe",
+            source_name="МОЁ! Online",
+            title="В Воронеже обновили схему маршрута № 71",
+            url="https://moe-online.ru/news/71",
+            canonical_url="https://moe-online.ru/news/71",
+            guid="moe-71",
+            summary="Три улицы исчезнут из маршрута",
+            full_text=lead,
+        )
+        card = render_news_card(item, "5 декабря")
+        self.assertIsNotNone(card)
+        assert card is not None
+        with Image.open(io.BytesIO(card)) as rendered:
+            self.assertEqual(rendered.size, (1200, 675))
 
 
 if __name__ == "__main__":

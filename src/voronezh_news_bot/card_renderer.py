@@ -10,7 +10,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .digest import HolidayInfo, WeatherSummary
 from .models import NewsItem
-from .text_utils import clean_editorial_title, clean_media_boilerplate, pick_news_topic_label
+from .text_utils import (
+    clean_editorial_title,
+    extract_complete_news_lead,
+    pick_news_topic_label,
+    split_complete_sentences,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +139,36 @@ def _wrap_text(
     if current and len(lines) < max_lines:
         lines.append(current)
     return lines
+
+
+def _wrap_complete_sentences(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    max_width: int,
+    max_lines: int,
+) -> list[str]:
+    """Вмещает целые предложения в max_lines строк карточки без обрыва с «…»."""
+    if max_lines <= 0 or not text.strip():
+        return []
+    sentences = split_complete_sentences(text)
+    if not sentences:
+        return _wrap_text(draw, text, font, max_width=max_width, max_lines=max_lines)
+
+    best_lines: list[str] = []
+    acc_sentences: list[str] = []
+    for sent in sentences:
+        candidate = " ".join([*acc_sentences, sent]).strip()
+        wrapped = _wrap_text(draw, candidate, font, max_width=max_width, max_lines=max_lines + 1)
+        if len(wrapped) <= max_lines and not any(line.endswith("…") for line in wrapped):
+            acc_sentences.append(sent)
+            best_lines = wrapped
+        else:
+            break
+
+    if best_lines:
+        return best_lines
+    return _wrap_text(draw, sentences[0], font, max_width=max_width, max_lines=max_lines)
 
 
 def _draw_editorial_grid(draw: ImageDraw.ImageDraw, width: int, height: int) -> None:
@@ -347,7 +382,7 @@ def render_evening_digest_card(
         card_left = 72
         card_right = 1128
         for idx, raw_title in enumerate(preview_titles, start=1):
-            clean_title = clean_editorial_title(raw_title, max_len=115) or raw_title
+            clean_title = clean_editorial_title(raw_title, max_len=145) or raw_title
             draw.rounded_rectangle(
                 [card_left, y, card_right, y + 108],
                 radius=8,
@@ -429,25 +464,41 @@ def render_news_card(item: NewsItem, date_label: str = "") -> bytes | None:
         draw.rounded_rectangle([72, 128, 72 + bw, 168], radius=6, fill=badge_bg)
         draw.text((89, 136), badge_text, font=font_badge, fill=badge_fg)
 
-        card_title = clean_editorial_title(item.title) or item.title.strip()
+        card_title = clean_editorial_title(item.title, max_len=200) or item.title.strip()
         lines = _wrap_text(draw, card_title, font_title, max_width=1050, max_lines=4)
-        y = 198
+        title_step = 56
+        if lines and lines[-1].endswith("…"):
+            smaller_title_font = _load_font(38, bold=True, serif=True)
+            smaller_lines = _wrap_text(draw, card_title, smaller_title_font, max_width=1050, max_lines=4)
+            if smaller_lines and not smaller_lines[-1].endswith("…"):
+                font_title = smaller_title_font
+                lines = smaller_lines
+                title_step = 48
+
+        y = 194
         for line in lines:
             draw.text((72, y), line, font=font_title, fill=_WHITE)
-            y += 58
+            y += title_step
 
-        line_y = y + 18
+        line_y = y + 16
         draw.line([(72, line_y), (260, line_y)], fill=_WHITE, width=3)
 
-        lead = clean_media_boilerplate(item.summary.strip())
-        if lead and lead.casefold() != card_title.casefold() and line_y + 42 < 560:
-            lead_lines = _wrap_text(draw, lead, font_sub, max_width=1050, max_lines=2)
-            ly = line_y + 32
+        ly = line_y + 28
+        avail_lead_lines = max(0, (580 - ly) // 34)
+        lead = extract_complete_news_lead(item, raw_title=card_title, max_len=520)
+        if lead and lead.casefold() != card_title.casefold() and avail_lead_lines >= 1:
+            lead_lines = _wrap_complete_sentences(
+                draw,
+                lead,
+                font_sub,
+                max_width=1050,
+                max_lines=min(5, avail_lead_lines),
+            )
             for lead_line in lead_lines:
-                if ly + 30 >= 580:
+                if ly + 30 >= 584:
                     break
                 draw.text((72, ly), lead_line, font=font_sub, fill=_GRAY_LIGHT)
-                ly += 35
+                ly += 34
 
         _draw_navy_footer(draw)
 

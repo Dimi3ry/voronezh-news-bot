@@ -478,14 +478,24 @@ class VoronezhNewsBot:
 
             item = publish_queue.pop(0)
             prev_body_len = len(item.summary.strip()) + len(item.full_text.strip())
+            sum_s = item.summary.strip()
+            full_s = item.full_text.strip()
+            full_incomplete = not full_s or full_s.endswith(("…", "..."))
+            weak_summary = (
+                not sum_s
+                or sum_s.endswith(("…", "..."))
+                or full_incomplete
+                or (len(sum_s) < 150 and len(full_s) < 260)
+                or (sum_s[-1] not in ".!?»\")" and len(full_s) < 260)
+            )
             if hasattr(self.fetcher, "enrich_summary") and (
-                not item.summary.strip()
+                weak_summary
                 or (
                     item.scope != "national"
                     and is_location_sensitive_event(item.title, item.summary)
                     and (
                         not has_street_details(f"{item.title}\n{item.summary}\n{item.full_text}")
-                        or len(item.full_text.strip()) <= len(item.summary.strip()) + 40
+                        or len(full_s) <= len(sum_s) + 40
                     )
                 )
             ):

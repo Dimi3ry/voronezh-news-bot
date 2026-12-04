@@ -1480,7 +1480,7 @@ def extract_street_snippet(
 
     raw_chunks: list[str] = []
     for line in text.splitlines():
-        cleaned_line = clean_media_boilerplate(line)
+        cleaned_line = clean_media_boilerplate(_normalize_sentence_spacing(line))
         if not cleaned_line:
             continue
         for sent in _split_sentences(cleaned_line):
@@ -1607,6 +1607,15 @@ def truncate_text(text: str, max_len: int) -> str:
 
 
 _RE_SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
+_RE_MISSING_SENT_SPACE = re.compile(r"([а-яёa-z0-9»\")])([.!?])([А-ЯЁA-Z«\"])")
+_RE_DANGLING_LEAD = re.compile(
+    r"^(?:он|она|оно|они|его|ее|её|их|об\s+этом|по\s+(?:его|ее|её|их)\s+словам|при\s+этом|также)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_sentence_spacing(text: str) -> str:
+    return _RE_MISSING_SENT_SPACE.sub(r"\1\2 \3", text)
 
 
 def _strip_leading_title_duplicate(summary: str, raw_title: str) -> str:
@@ -1614,10 +1623,112 @@ def _strip_leading_title_duplicate(summary: str, raw_title: str) -> str:
         return summary
     if _fold_yo(summary) == _fold_yo(raw_title):
         return ""
-    sentences = _RE_SENTENCE_SPLIT.split(summary.strip())
+    sentences = _split_sentences(summary.strip())
     if len(sentences) >= 2 and titles_are_similar(sentences[0], raw_title, threshold=0.80):
         return " ".join(sentences[1:]).strip()
     return summary
+
+
+def _drop_incomplete_trailing_fragment(text: str) -> str:
+    """Убирает оборванный на полуслове хвост (например '... 65%. Та' или '...…'), если есть полные предложения."""
+    cleaned = _normalize_sentence_spacing(text.strip())
+    if not cleaned:
+        return ""
+    sentences = _split_sentences(cleaned)
+    if len(sentences) >= 2:
+        last = sentences[-1].strip()
+        if last.endswith(("…", "...")) or last[-1] not in ".!?»\")":
+            complete = [s for s in sentences[:-1] if not s.strip().endswith(("…", "..."))]
+            if complete:
+                return " ".join(complete).strip()
+    return cleaned
+
+
+def _fit_complete_sentences(text: str, max_len: int) -> str:
+    """Подбирает целые законченные предложения в пределах max_len без обрыва посередине."""
+    if max_len <= 0:
+        return ""
+    cleaned = _drop_incomplete_trailing_fragment(text)
+    if not cleaned:
+        return ""
+    if len(cleaned) <= max_len:
+        return cleaned
+
+    sentences = [s for s in _split_sentences(cleaned) if not s.strip().endswith(("…", "..."))]
+    if not sentences:
+        sentences = _split_sentences(cleaned)
+
+    selected: list[str] = []
+    for sent in sentences:
+        candidate = " ".join([*selected, sent]).strip()
+        if len(candidate) <= max_len:
+            selected.append(sent)
+        else:
+            break
+
+    if selected:
+        return " ".join(selected).strip()
+    return truncate_text(cleaned, max_len)
+
+
+def _clean_rich_body(raw: str, raw_title: str) -> str:
+    lines = [clean_media_boilerplate(line) for line in raw.splitlines() if line.strip()]
+    title_folded = _fold_yo(raw_title.strip())
+    kept: list[str] = []
+    for line in lines:
+        if not line:
+            continue
+        if (
+            title_folded
+            and len(line) <= len(raw_title.strip()) + 40
+            and titles_are_similar(line, raw_title, threshold=0.88)
+        ):
+            continue
+        kept.append(line)
+    joined = " ".join(kept)
+    joined = re.sub(r"\s{2,}", " ", joined).strip()
+    return _strip_leading_title_duplicate(_normalize_sentence_spacing(joined), raw_title)
+
+
+def _choose_preferred_body(item: NewsItem, raw_title: str) -> str:
+    """Выбирает самый связный и полный текст анонса из summary и full_text."""
+    raw_summary = (item.summary or "").strip()
+    summary_clean = clean_media_boilerplate(raw_summary) if raw_summary else ""
+    summary_clean = _strip_leading_title_duplicate(_normalize_sentence_spacing(summary_clean), raw_title)
+    summary_clean = _drop_incomplete_trailing_fragment(summary_clean)
+
+    raw_full = (item.full_text or "").strip()
+    full_clean = _clean_rich_body(raw_full, raw_title) if raw_full else ""
+
+    if not summary_clean:
+        return full_clean
+    if not full_clean:
+        return summary_clean
+
+    if (
+        len(summary_clean) >= 45
+        and not raw_summary.endswith(("…", "..."))
+        and summary_clean[-1] in ".!?»\")"
+        and not _RE_DANGLING_LEAD.match(summary_clean)
+        and is_location_sensitive_event(item.title, item.summary)
+        and has_street_details(full_clean)
+        and not has_street_details(summary_clean)
+    ):
+        return summary_clean
+
+    summary_is_fragment = (
+        raw_summary.endswith(("…", "..."))
+        or len(summary_clean) < 140
+        or summary_clean[-1] not in ".!?»\")"
+        or bool(_RE_DANGLING_LEAD.match(summary_clean))
+    )
+    if summary_is_fragment and len(full_clean) > len(summary_clean) + 30:
+        return full_clean
+
+    # Если summary закончился целым предложением, но full_text заметно богаче и начинается с него же
+    if len(full_clean) > len(summary_clean) + 60 and _fold_yo(full_clean).startswith(_fold_yo(summary_clean[:60])):
+        return full_clean
+    return summary_clean
 
 
 def _split_into_paragraphs(text: str, *, min_len_for_split: int = 165) -> str:
@@ -1625,7 +1736,7 @@ def _split_into_paragraphs(text: str, *, min_len_for_split: int = 165) -> str:
     cleaned = text.strip()
     if len(cleaned) < min_len_for_split or "\n" in cleaned:
         return cleaned
-    sentences = _RE_SENTENCE_SPLIT.split(cleaned)
+    sentences = _split_sentences(cleaned)
     if len(sentences) < 2:
         return cleaned
 
@@ -1655,17 +1766,18 @@ def _prepare_summary_and_addresses(
     summary_cap: int,
     escape_html: bool = True,
 ) -> tuple[str, str, bool]:
-    """Подбирает анонс и полный список улиц/домов с приоритетом на полноту адресов.
+    """Подбирает связный анонс из целых предложений и полный список улиц/домов.
 
     Возвращает (shown_summary, address_snippet, addresses_truncated).
     """
-    summary_clean = item.summary.strip()
-    if summary_clean:
-        summary_clean = clean_media_boilerplate(summary_clean)
-    summary_clean = _strip_leading_title_duplicate(summary_clean, raw_title)
+    summary_clean = _choose_preferred_body(item, raw_title)
 
     summary_budget = min(summary_cap, max(0, avail_body))
-    shown_summary = truncate_text(summary_clean, summary_budget) if (summary_clean and summary_budget >= 40) else ""
+    shown_summary = (
+        _fit_complete_sentences(summary_clean, summary_budget)
+        if (summary_clean and summary_budget >= 40)
+        else ""
+    )
     if shown_summary:
         shown_summary = _split_into_paragraphs(shown_summary)
 
@@ -1682,12 +1794,12 @@ def _prepare_summary_and_addresses(
     def _rendered_len(txt: str) -> int:
         return len(html.escape(txt, quote=False)) if escape_html else len(txt)
 
-    # Сначала резервируем место под полный блок адресов «📍 ...», при необходимости ужимая анонс
+    # Сначала резервируем место под полный блок адресов «📍 ...», при необходимости ужимая анонс по предложениям
     addr_block_len = 2 + _rendered_len(full_addresses)
     if shown_summary and addr_block_len + _rendered_len(shown_summary) + 2 > avail_body:
         rem_summary = avail_body - addr_block_len - 2
         if rem_summary >= 40 and summary_clean:
-            shown_summary = truncate_text(summary_clean, min(summary_budget, rem_summary))
+            shown_summary = _fit_complete_sentences(summary_clean, min(summary_budget, rem_summary))
             if shown_summary:
                 shown_summary = _split_into_paragraphs(shown_summary)
             full_addresses = extract_street_snippet(
@@ -1867,7 +1979,11 @@ def format_telegram_post(
         and len(_join_sections(header, escaped_summary, address_block, footer)) > max_length
         and len(shown_summary) > 20
     ):
-        shown_summary = truncate_text(shown_summary, len(shown_summary) - 20)
+        trimmed_by_sent = _fit_complete_sentences(shown_summary, len(shown_summary) - 20)
+        if trimmed_by_sent and len(trimmed_by_sent) < len(shown_summary):
+            shown_summary = trimmed_by_sent
+        else:
+            shown_summary = truncate_text(shown_summary, len(shown_summary) - 20)
         escaped_summary = html.escape(shown_summary, quote=False)
 
     while (

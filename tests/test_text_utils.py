@@ -596,6 +596,66 @@ class TextUtilsTests(unittest.TestCase):
         self.assertIn("улица Финальная: 101, 103, 105, 107, 109.", tg_4096)
         self.assertIn("улица Финальная: 101, 103, 105, 107, 109.", vk_full)
 
+    def test_avoids_news_fragments_and_prefers_complete_sentences(self) -> None:
+        # 1) Обрывочный подзаголовок в summary при полном тексте в full_text (как в МОЁ/TV Губерния)
+        teaser_item = NewsItem(
+            source_id="tvgubernia",
+            source_name="TV Губерния",
+            title="Школьник из Воронежа вошёл в экспертный совет премии",
+            url="https://tv-gubernia.ru/news/1",
+            canonical_url="https://tv-gubernia.ru/news/1",
+            guid="tv-1",
+            summary="Он был среди тех, кто оценивал конкурсные работы финалистов",
+            full_text=(
+                "Итоги юбилейной Всероссийской детской премии подвели в столице. "
+                "В экспертный совет вошёл десятиклассник из Воронежа Максим Бобков. "
+                "Он был среди тех, кто оценивал работы участников со всей страны."
+            ),
+        )
+        tg_teaser = format_telegram_post(teaser_item, max_length=1024)
+        self.assertIn("Итоги юбилейной Всероссийской детской премии подвели в столице.", tg_teaser)
+        self.assertNotIn("…", tg_teaser)
+
+        # 2) Оборванное RSS-описание (хвост на полуслове или длинный текст режется только по границе предложения)
+        chopped_item = NewsItem(
+            source_id="gorcom36",
+            source_name="Горком36",
+            title="В Воронеже обновили городской парк",
+            url="https://gorcom36.ru/news/2",
+            canonical_url="https://gorcom36.ru/news/2",
+            guid="g-chop",
+            summary=(
+                "Первое законченное предложение описывает суть события в центре города. "
+                "Второе законченное предложение добавляет важные подробности для жителей. "
+                "Третье предложение внезапно оборвалось на полусло"
+            ),
+        )
+        tg_chopped = format_telegram_post(chopped_item, max_length=1024)
+        self.assertIn("Первое законченное предложение", tg_chopped)
+        self.assertIn("Второе законченное предложение", tg_chopped)
+        self.assertNotIn("на полусло", tg_chopped)
+        self.assertNotIn("…", tg_chopped)
+
+        # 3) Длинный связный текст подрезается по границе целых предложений без «…»
+        long_sentences_item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже утвердили программу благоустройства",
+            url="https://riavrn.ru/news/3",
+            canonical_url="https://riavrn.ru/news/3",
+            guid="r-long",
+            summary=(
+                "Администрация города утвердила обновлённый перечень дворовых территорий на следующий год. "
+                "В список вошли сразу сорок два адреса во всех шести районах областного центра. "
+                "Подрядчики приступят к замене асфальтового покрытия, бордюров и уличного освещения уже весной. "
+                "Дополнительный контроль за сроками и качеством выполненных работ поручили районным управам "
+                "совместно с представителями общественной палаты."
+            ),
+        )
+        tg_long = format_telegram_post(long_sentences_item, max_length=1024)
+        self.assertNotIn("…", tg_long)
+        self.assertIn("уличного освещения уже весной.", tg_long)
+
 
 if __name__ == "__main__":
     unittest.main()

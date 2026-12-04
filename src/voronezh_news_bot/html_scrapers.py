@@ -223,10 +223,26 @@ def parse_html_source(html_bytes: bytes, source: FeedSource) -> list[NewsItem]:
     raise ValueError(f"Неизвестный тип HTML-источника: {source.kind!r}")
 
 
-_SKIP_PAGE_TAGS = frozenset({"script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "form"})
+_SKIP_RAW_TAGS = frozenset({"script", "style", "noscript", "svg"})
+_SKIP_PAGE_TAGS = frozenset({"nav", "header", "footer", "aside", "form"})
 _BODY_BLOCK_TAGS = frozenset({"p", "li"})
+_VOID_HTML_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
 _NOISE_ATTR_RE = re.compile(
-    r"(?:nav|menu|footer|header|sidebar|comment|related|recommend|share|cookie|banner|breadcrum|social)",
+    r"(?:^|[\s_=:-]|__)(?:nav|navbar|menu|footer|sidebar|comment|comments|related|"
+    r"recommend|share|cookie|breadcrum\w*|modal|popup|alert|auth|login|register)(?:$|[\s_-]|__)",
+    re.IGNORECASE,
+)
+_ARTICLE_DIV_RE = re.compile(r"\b(?:article__text|news-text|article-text|entry-content)\b", re.IGNORECASE)
+_DANGLING_PARA_RE = re.compile(
+    r"^(?:он|она|оно|они|его|ее|её|их|об\s+этом|по\s+(?:его|ее|её|их)\s+словам|при\s+этом|также)\b",
+    re.IGNORECASE,
+)
+_BYLINE_OR_META_PARA_RE = re.compile(
+    r"(?:\bтекст\s*[—–-]\s*|\bфото\s*[—–-]\s*|\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}|"
+    r"\bновости\s+сми2\b|\bв\s+telegram\b.*\bв\s+vk\b)",
     re.IGNORECASE,
 )
 
@@ -236,8 +252,9 @@ class _ArticleBodyExtractor(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
+        self._raw_skip_depth = 0
         self._skip_depth = 0
-        self._noise_stack: list[bool] = []
+        self._tag_stack: list[tuple[str, bool, bool, bool, bool]] = []
         self._main_depth = 0
         self._capture_in_main = False
         self._capture_buf: list[str] = []
@@ -246,30 +263,69 @@ class _ArticleBodyExtractor(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
-        attr_text = " ".join(f"{k}={v or ''}" for k, v in attrs if k.lower() in {"class", "id", "role"})
-        is_noise = t in _SKIP_PAGE_TAGS or bool(_NOISE_ATTR_RE.search(attr_text))
-        self._noise_stack.append(is_noise)
+        if t in _VOID_HTML_TAGS:
+            return
+        is_raw_skip = t in _SKIP_RAW_TAGS
+        if is_raw_skip:
+            self._raw_skip_depth += 1
+            self._tag_stack.append((t, True, False, False, False))
+            return
+        if self._raw_skip_depth > 0:
+            self._tag_stack.append((t, False, False, False, False))
+            return
+
+        attr_text = " ".join(f"{v or ''}" for k, v in attrs if k.lower() in {"class", "id", "role"})
+        is_article_div = t == "div" and bool(_ARTICLE_DIV_RE.search(attr_text))
+        is_main_container = t in {"article", "main"} or is_article_div
+        if is_main_container and self._skip_depth > 0:
+            self._skip_depth = 0
+
+        is_noise = False if is_main_container else (t in _SKIP_PAGE_TAGS or bool(_NOISE_ATTR_RE.search(attr_text)))
+        is_main = is_main_container and not is_noise and self._skip_depth == 0
+        is_block = (t in _BODY_BLOCK_TAGS or is_article_div) and not is_noise and self._skip_depth == 0
+
+        if is_block:
+            self._flush_block()
+            self._capture_in_main = self._main_depth > 0 or is_article_div
+            if t == "p":
+                return
+
+        self._tag_stack.append((t, False, is_noise, is_main, is_block))
         if is_noise:
             self._skip_depth += 1
-        if t in {"article", "main"} and self._skip_depth == 0:
+        if is_main:
             self._main_depth += 1
-        if t in _BODY_BLOCK_TAGS and self._skip_depth == 0:
-            self._flush_block()
-            self._capture_in_main = self._main_depth > 0
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
-        if t in _BODY_BLOCK_TAGS and self._skip_depth == 0:
+        if t in _VOID_HTML_TAGS:
+            return
+        if t in _BODY_BLOCK_TAGS and self._raw_skip_depth == 0 and self._skip_depth == 0:
             self._flush_block()
-        if t in {"article", "main"} and self._main_depth > 0 and self._skip_depth == 0:
-            self._main_depth -= 1
-        if self._noise_stack:
-            was_noise = self._noise_stack.pop()
+            if not any(item[0] == t for item in reversed(self._tag_stack)):
+                return
+
+        match_idx = -1
+        for idx in range(len(self._tag_stack) - 1, -1, -1):
+            if self._tag_stack[idx][0] == t:
+                match_idx = idx
+                break
+        if match_idx == -1:
+            return
+
+        while len(self._tag_stack) > match_idx:
+            _, was_raw_skip, was_noise, was_main, was_block = self._tag_stack.pop()
+            if was_block and self._raw_skip_depth == 0 and self._skip_depth == 0:
+                self._flush_block()
+            if was_main and self._main_depth > 0:
+                self._main_depth -= 1
             if was_noise and self._skip_depth > 0:
                 self._skip_depth -= 1
+            if was_raw_skip and self._raw_skip_depth > 0:
+                self._raw_skip_depth -= 1
 
     def handle_data(self, data: str) -> None:
-        if self._skip_depth == 0 and data:
+        if self._raw_skip_depth == 0 and self._skip_depth == 0 and data:
             self._capture_buf.append(data)
 
     def _flush_block(self) -> None:
@@ -302,6 +358,19 @@ def extract_article_paragraphs(page_html: str) -> list[str]:
     return parser.get_paragraphs()
 
 
+def _is_weak_summary(summary: str) -> bool:
+    s = (summary or "").strip()
+    if not s:
+        return True
+    if s.endswith(("…", "...")):
+        return True
+    if len(s) < 150:
+        return True
+    if s[-1] not in ".!?»\")":
+        return True
+    return False
+
+
 def enrich_item_summary(
     session: requests.Session,
     item: NewsItem,
@@ -314,16 +383,17 @@ def enrich_item_summary(
     if item.source_id.startswith("vk_") or "://vk.com/" in item.url or "://vk.ru/" in item.url:
         return
 
-    need_summary = not item.summary.strip()
-    is_short_rss_body = len(item.full_text.strip()) <= len(item.summary.strip()) + 40
+    need_summary = _is_weak_summary(item.summary)
+    full_s = item.full_text.strip()
+    is_short_rss_body = len(full_s) <= max(200, len(item.summary.strip()) + 40) or full_s.endswith(("…", "..."))
     need_streets = (
         is_location_sensitive_event(item.title, item.summary)
         and (
-            (not item.full_text.strip() and not has_street_details(f"{item.title}\n{item.summary}"))
+            (not full_s and not has_street_details(f"{item.title}\n{item.summary}"))
             or is_short_rss_body
         )
     )
-    if not need_summary and not need_streets:
+    if (not need_summary or (len(full_s) >= 260 and not full_s.endswith(("…", "...")))) and not need_streets:
         return
 
     try:
@@ -331,21 +401,51 @@ def enrich_item_summary(
         resp.raise_for_status()
         page_html = resp.text[:250000]
 
-        paragraphs = extract_article_paragraphs(page_html)
+        raw_paragraphs = extract_article_paragraphs(page_html)
+        title_cf = item.title.strip().casefold()
+        paragraphs = [
+            p
+            for p in raw_paragraphs
+            if p.strip().casefold() != title_cf and not _BYLINE_OR_META_PARA_RE.search(p)
+        ]
+        old_sum = item.summary.strip()
+        if (
+            paragraphs
+            and old_sum
+            and len(old_sum) >= 25
+            and not old_sum.endswith(("…", "..."))
+            and old_sum.casefold() != title_cf
+            and _DANGLING_PARA_RE.match(paragraphs[0])
+            and old_sum.casefold() not in paragraphs[0].casefold()
+        ):
+            lead_old = old_sum if old_sum[-1] in ".!?»\")" else f"{old_sum}."
+            paragraphs.insert(0, lead_old)
         if paragraphs:
             joined_paragraphs = "\n".join(paragraphs[:40])
             if not item.full_text.strip() or (
-                need_streets and len(joined_paragraphs) > len(item.full_text.strip())
+                (need_streets or need_summary) and len(joined_paragraphs) > len(item.full_text.strip())
             ):
                 item.full_text = joined_paragraphs
 
         if need_summary:
-            m = _RE_META_DESC.search(page_html[:50000]) or _RE_META_DESC_REV.search(page_html[:50000])
-            if m:
-                desc = strip_html(m.group(1))
-                if desc and desc.lower() != item.title.lower():
-                    item.summary = desc
-            if not item.summary.strip() and paragraphs:
-                item.summary = " ".join(paragraphs[:2])
+            if paragraphs:
+                lead_parts: list[str] = []
+                for para in paragraphs:
+                    lead_parts.append(para)
+                    if len(" ".join(lead_parts)) >= 220 or len(lead_parts) >= 2:
+                        break
+                item.summary = " ".join(lead_parts)
+            else:
+                m = _RE_META_DESC.search(page_html[:50000]) or _RE_META_DESC_REV.search(page_html[:50000])
+                if m:
+                    desc = clean_media_boilerplate(strip_html(m.group(1)))
+                    if (
+                        desc
+                        and desc.lower() != item.title.lower()
+                        and not desc.lower().startswith("узнайте главные новости")
+                        and not desc.endswith(("…", "..."))
+                        and len(desc) > len(item.summary.strip())
+                    ):
+                        item.summary = desc
     except Exception as exc:
         logger.debug("Не удалось получить описание страницы %s: %s", item.url, exc)

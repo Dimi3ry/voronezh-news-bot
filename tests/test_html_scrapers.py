@@ -156,6 +156,33 @@ class HTMLScrapersTests(unittest.TestCase):
         self.assertIn("ул. Лизюкова, 12, 14", item.full_text)
         self.assertNotIn("Меню сайта", item.full_text)
 
+    def test_enrich_item_summary_handles_void_noise_tags_and_short_teaser(self) -> None:
+        src = FeedSource(id="vestivrn", name="Вести Воронеж", url="https://vestivrn.ru/rss/")
+        item = parse_rvk_news(
+            '<a href="/pressroom/news/3/" class="news-item">'
+            '<p class="news-item__title">На улице Циолковского провалился асфальт</p>'
+            "</a>",
+            src,
+        )[0]
+        item.summary = "Движение на участке остановили."
+        # В HTML есть пустой <img> с noise-классом и обёртка hide-with-menu, не закрытая до <article>
+        page = """
+        <html><body>
+          <img src="/icon.png" class="social-share-icon">
+          <div class="hide-with-menu">
+            <article>
+              <div class="news-text">
+                <p>На проезжей части образовалась яма из-за повреждения трубы. Участок уже огородили.
+                <p>Специалисты приступили к откачке воды и ремонту коллектора.
+              </div>
+            </article>
+          </div>
+        </body></html>
+        """
+        enrich_item_summary(_FakeSession(page), item)
+        self.assertIn("На проезжей части образовалась яма", item.summary)
+        self.assertIn("Специалисты приступили к откачке воды", item.summary)
+
 
 if __name__ == "__main__":
     unittest.main()

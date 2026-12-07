@@ -242,7 +242,12 @@ _DANGLING_PARA_RE = re.compile(
 )
 _BYLINE_OR_META_PARA_RE = re.compile(
     r"(?:\bтекст\s*[—–-]\s*|\bфото\s*[—–-]\s*|\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}|"
-    r"\bновости\s+сми2\b|\bв\s+telegram\b.*\bв\s+vk\b)",
+    r"\bновости\s+сми2\b|\bв\s+telegram\b.*\bв\s+vk\b|"
+    r"войдите,\s*чтобы\s+добавить\s+в\s+закладки|"
+    r"читай(?:те)?\s+.*?\s+в\s+(?:max|макс|дзен|vk|вк|ок|telegram|телеграм)|"
+    r"подписывай(?:тесь|ся)\s+на\s+наш|"
+    r"в\s+наших\s+соцсетях\s*:|"
+    r"включите\s+поддержку\s+javascript)",
     re.IGNORECASE,
 )
 

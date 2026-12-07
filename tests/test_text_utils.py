@@ -656,6 +656,50 @@ class TextUtilsTests(unittest.TestCase):
         self.assertNotIn("…", tg_long)
         self.assertIn("уличного освещения уже весной.", tg_long)
 
+    def test_strips_third_party_media_mentions_datelines_and_social_promos(self) -> None:
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА «Воронеж»",
+            title="В Воронеже открыли новый корпус школы — РИА «Воронеж»",
+            url="https://riavrn.ru/news/77",
+            canonical_url="https://riavrn.ru/news/77",
+            guid="r-77",
+            summary=(
+                "МОСКВА, 7 дек - РИА Новости. "
+                "Войдите, чтобы добавить в закладки Читайте МОЁ! Online в MAX Дзен VK ОК "
+                "Об этом корреспонденту РИА «Воронеж» сообщила директор школы. "
+                "Занятия начнутся в понедельник. "
+                "Следите за новостями в наших соцсетях: Telegram, ВКонтакте, Одноклассники, Дзен и Max. "
+                "Подписывайтесь на наш канал https://t.me/other_media @other_media"
+            ),
+        )
+        tg = format_telegram_post(item, max_length=1024)
+        vk = format_vk_post(item)
+        for text in (tg, vk):
+            self.assertNotIn("РИА «Воронеж»", text)
+            self.assertNotIn("РИА Новости", text)
+            self.assertNotIn("МОЁ! Online", text)
+            self.assertNotIn("Дзен", text)
+            self.assertNotIn("Одноклассники", text)
+            self.assertNotIn("other_media", text)
+            self.assertIn("Об этом сообщила директор школы.", text)
+            self.assertIn("Занятия начнутся в понедельник.", text)
+
+        self.assertEqual(
+            clean_media_boilerplate(
+                "Москва. 7 декабря. INTERFAX.RU - Правительство утвердило новые льготы."
+            ),
+            "Правительство утвердило новые льготы.",
+        )
+        self.assertEqual(
+            clean_media_boilerplate(
+                "Для просмотра видео включите поддержку javascript в браузере, "
+                "или используйте браузер, который поддерживает HTML5 видео "
+                "Водителя задержали на выезде из города."
+            ),
+            "Водителя задержали на выезде из города.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1298,37 +1298,122 @@ _RE_ADDRESS_LEAD = re.compile(
     re.IGNORECASE,
 )
 
+_MEDIA_OUTLET_NAMES = (
+    r"(?:"
+    r"\bриа\s*[«\"']?\s*воронеж\s*[»\"']?|"
+    r"\bриа\s+новост(?:и|ям|ей)\b|"
+    r"\bмо[её]!(?:\s*(?:online|онлайн))?|"
+    r"\bвести\s*[«\"']?\s*воронеж\s*[»\"']?|"
+    r"\bгорком\s*36\b|\bгтрк\s*[«\"']?\s*воронеж\s*[»\"']?|"
+    r"\b(?:tv|тв)\s*[«\"']?\s*губерния\s*[»\"']?|"
+    r"\bабирег\w*\b|\bкоммун[аеы]\b|"
+    r"\bблокнот\s*[«\"']?\s*воронеж\s*[»\"']?|"
+    r"\bворонежград\b|"
+    r"\b(?:тасс|tass|интерфакс\w*|interfax\.ru|рбк|rbc)\b|"
+    r"\bроссийск(?:ая|ой)\s+газет[аеы]\b|\brg\.ru\b|\blenta\.ru\b|\bлент[аы]\.ру\b"
+    r")"
+)
+
+_SOCIAL_PLATFORMS_RE = re.compile(
+    r"(?:"
+    r"https?://(?:t\.me|telegram\.me|vk\.com|vk\.ru|max\.ru|dzen\.ru|zen\.yandex\.ru|ok\.ru|rutube\.ru)/\S+|"
+    r"\bt\.me/\S+|"
+    r"@[A-Za-z0-9_]{4,}"
+    r")",
+    re.IGNORECASE,
+)
+
+_SOCIAL_PROMO_SENTENCE_RE = re.compile(
+    r"(?:"
+    r"подпис\w*\s+на\s+(?:наш|канал|страниц|телеграм|telegram|вк|vk|дзен|max|макс|соцсет)|"
+    r"больше\s+(?:новост\w*|подробност\w*|интересно\w*)\s+(?:в|на)\s+"
+    r"(?:наш|телеграм|telegram|вк|vk|дзен|max|макс|соцсет|канал)|"
+    r"следите\s+за\s+(?:новост\w*|нами|обновлен\w*)\s+(?:в|на)|"
+    r"присоединяйтесь\s+к\s+нам|"
+    r"наш(?:и|их|ем|ему)?\s+(?:соцсет\w*|телеграм\w*-?канал\w*|telegram\w*-?канал\w*|"
+    r"дзен\w*|канал\w*\s+(?:в|на)\s+(?:telegram|телеграм|вк|vk|дзен|max|макс))|"
+    r"читай(?:те)?\s+(?:нас|" + _MEDIA_OUTLET_NAMES + r")\s+(?:в|на)\s+"
+    r"(?:telegram|телеграм|вк|vk|дзен|ок|ok|max|макс|соцсет)|"
+    r"(?:telegram|телеграм)\s*,\s*(?:вконтакте|vk)(?:\s*(?:,|\s+и)\s*(?:одноклассник\w*|ок|дзен\w*|max|макс))+|"
+    r"войдите,\s*чтобы\s+добавить\s+в\s+закладки|"
+    r"для\s+просмотра\s+видео\s+включите\s+поддержку\s+javascript|поддерживает\s+html5\s+видео"
+    r")",
+    re.IGNORECASE,
+)
+
+_MEDIA_DATELINE_RE = re.compile(
+    r"^(?:"
+    r"[А-ЯЁA-Z][А-ЯЁA-Zа-яё\s\-]{1,30},\s+\d{1,2}\s+[а-яё]+\.?\s*[—–-]\s*(?:РИА\s+Новости|ТАСС|Интерфакс)\.?|"
+    r"[А-ЯЁA-Z][А-ЯЁа-яё\s\-]{1,30}\.\s+\d{1,2}\s+[а-яё]+\.?\s*[—–-]?\s*(?:INTERFAX\.RU|ИНТЕРФАКС|ТАСС)\s*[—–-]?"
+    r")\s*",
+    re.IGNORECASE,
+)
+
+_MEDIA_ATTRIBUTION_INLINE_RE = re.compile(
+    r"\s*(?:"
+    r"(?:корреспондент(?:у|ам|ом|ы)?|журналист(?:у|ам|ами|ы)?|редакци(?:и|ю|ей))\s+"
+    + _MEDIA_OUTLET_NAMES
+    + r"|"
+    r"(?:об\s+этом\s+)?(?:корреспонденту|журналисту)\s+(?:издания|портала|телеканала|газеты)\b"
+    r")\s*",
+    re.IGNORECASE,
+)
+
 _BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?:подробност[ией]*|подробнее)\s*(?:—|-|:)?\s*(?:читайте|смотрите|узнайте|в\s+материале|на\s+сайте).*$",
         re.IGNORECASE,
     ),
     re.compile(
-        r"читайте\s+(?:также|подробнее|в\s+нашем|в\s+телеграм|в\s+telegram).*$",
+        r"читайте\s+(?:также|подробнее|в\s+нашем|в\s+телеграм|в\s+telegram|на\s+сайте).*$",
         re.IGNORECASE,
     ),
     re.compile(
-        r"подписывайтесь\s+на\s+наш.*$",
+        r"(?:войдите,\s*чтобы\s+добавить\s+в\s+закладки\s*)?"
+        r"читай(?:те)?\s+(?:нас\s+|" + _MEDIA_OUTLET_NAMES + r"\s+)?в\s+"
+        r"(?:max|макс|дзен|vk|вк|ок|ok|telegram|телеграм)"
+        r"(?:\s*[,|/и]?\s*(?:max|макс|дзен|vk|вк|ок|ok|telegram|телеграм))*\s*",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:как|об\s+этом)\s+(?:ранее\s+)?(?:сообщал[аио]?|рассказал[аио]?|переда[её]т|пишет)\s+"
-        r"(?:«?(?:риа\s*«?воронеж»?|мо[её]!(?:\s*online)?|вести\s*воронеж|горком\s*36|"
-        r"tv\s*губерния|тв\s*губерния|абирег|коммуна)»?|"
-        r"(?:корреспондент|портал|издание|телеканал)\b[^,.!?]*)[,.!?]?\s*",
+        r"(?:войдите,\s*чтобы\s+добавить\s+в\s+закладки|добавьте\s+в\s+закладки)\s*",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\s*(?:фото|видео)\s*:\s*(?:соцсети|архив|предоставлено|читател\w*|риа\s*воронеж|горком36|мо[её]!)?[^.!?]*$",
+        r"для\s+просмотра\s+видео\s+включите\s+поддержку\s+javascript[^.!?\n]*?(?:html5\s+видео\.?\s*|$)",
         re.IGNORECASE,
     ),
-    re.compile(r"\s*(?:подпишись|следите\s+за\s+новостями|больше\s+новостей)\b[^.!?]*$", re.IGNORECASE),
+    re.compile(
+        r"подписывай(?:тесь|ся)\s+на\s+(?:наш|" + _MEDIA_OUTLET_NAMES + r").*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:(?:как|об\s+этом)\s+(?:ранее\s+)?|(?:ранее\s+)?)"
+        r"(?:сообщал[аио]?|рассказал[аио]?|переда[её]т|пишет|писал[аио]?)\s+"
+        r"(?:" + _MEDIA_OUTLET_NAMES + r"|(?:корреспондент|портал|издание|телеканал)\b[^,.!?]*)[,.!?]?\s*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:ранее\s+)?"
+        + _MEDIA_OUTLET_NAMES
+        + r"\s+(?:уже\s+)?(?:писал[аои]?|сообщал[аои]?|рассказывал[аои]?|"
+        r"передавал[аои]?|отмечал[аои]?)\s*(?:,\s*что\b|:)\s*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\s*(?:фото|видео|источник)\s*:\s*(?:соцсети|архив|предоставлено|читател\w*|"
+        + _MEDIA_OUTLET_NAMES
+        + r")?[^.!?\n]*$",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\s*(?:подпишись|следите\s+за\s+новостями|больше\s+новостей)\b[^.!?\n]*$", re.IGNORECASE),
     re.compile(r"(?:\s+#[A-Za-zА-Яа-яЁё0-9_]+){2,}\s*$"),
     re.compile(r"\s*\b(?:12|16|18)\+\s*$"),
 )
 
 _LEAD_WATER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^[🛠⚠❗⚡🔥📢💬📌👉🔹🔸📍✅⛔🚨\uFE0F\s]+"),
+    _MEDIA_DATELINE_RE,
     re.compile(
         r"^(?:Уважаем(?:ые|ый|ая)\s+"
         r"(?:воронежцы|жители(?:\s+Воронежа|\s+области|\s+региона)?|горожане|"
@@ -1365,7 +1450,9 @@ _LEAD_WATER_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _TITLE_MEDIA_SUFFIX_RE = re.compile(
     r"\s*(?:[\[(](?:фото|видео|обновлено|эксклюзив)[\])]|"
-    r"[—–-]\s*(?:риа\s*«?воронеж»?|вести\s*воронеж|мо[её]!\s*online|горком\s*36|абирег))\s*$",
+    r"[—–-]\s*(?:новости\s+воронежа[^—–-]*[—–-]\s*)?"
+    + _MEDIA_OUTLET_NAMES
+    + r")\s*$",
     re.IGNORECASE,
 )
 
@@ -1393,7 +1480,9 @@ def clean_editorial_title(title: str, *, max_len: int = 145) -> str:
     cleaned = re.sub(r"\s+", " ", (title or "").strip())
     if not cleaned:
         return ""
+    cleaned = _SOCIAL_PLATFORMS_RE.sub("", cleaned)
     cleaned = _TITLE_MEDIA_SUFFIX_RE.sub("", cleaned).strip()
+    cleaned = _MEDIA_ATTRIBUTION_INLINE_RE.sub(" ", cleaned)
     cleaned = _strip_lead_water(cleaned, min_remaining=18)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,—-•")
     if cleaned and cleaned[0].islower():
@@ -1404,16 +1493,27 @@ def clean_editorial_title(title: str, *, max_len: int = 145) -> str:
 
 
 def clean_media_boilerplate(text: str) -> str:
-    """Вырезает шаблонные фразы СМИ, канцелярские вступления и приписки со ссылками."""
+    """Вырезает упоминания других изданий, их соцсетей, промо-призывы и канцелярит."""
     cleaned = text.strip()
     if not cleaned:
         return ""
+    cleaned = _SOCIAL_PLATFORMS_RE.sub("", cleaned)
     cleaned = _strip_lead_water(cleaned, min_remaining=18)
     for pat in _BOILERPLATE_PATTERNS:
         candidate = pat.sub("", cleaned).strip()
-        if candidate:
+        if candidate or pat in _BOILERPLATE_PATTERNS[:5]:
             cleaned = candidate
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,—-•")
+    cleaned = _MEDIA_ATTRIBUTION_INLINE_RE.sub(" ", cleaned)
+    if cleaned:
+        kept_sentences = [
+            sent.strip()
+            for sent in _split_sentences(_normalize_sentence_spacing(cleaned))
+            if sent.strip() and not _SOCIAL_PROMO_SENTENCE_RE.search(sent)
+        ]
+        cleaned = " ".join(kept_sentences) if kept_sentences else ""
+    cleaned = _strip_lead_water(cleaned, min_remaining=18)
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,—–-•")
     if cleaned and cleaned[0].islower():
         cleaned = cleaned[0].upper() + cleaned[1:]
     return cleaned

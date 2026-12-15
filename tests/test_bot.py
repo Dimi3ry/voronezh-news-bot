@@ -884,6 +884,95 @@ class BotWorkflowTests(unittest.TestCase):
         self.assertEqual(report2.posted, 1)
         self.assertEqual(tg.published[-1], ("@voronezh_news", local_news.title))
 
+    def test_publication_failure_is_recorded_independently_of_article_dedup(self) -> None:
+        from voronezh_news_bot.publication import publish_across_platforms
+        from voronezh_news_bot.telegram_client import TelegramError
+
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА",
+            title="В Воронеже временно отключат воду",
+            url="https://riavrn.ru/news/failure",
+            canonical_url="https://riavrn.ru/news/failure",
+            guid="failure",
+            published_at=datetime.now(timezone.utc),
+        )
+
+        class _FailingTelegram:
+            def publish_news_item(self, *args, **kwargs) -> int:
+                raise TelegramError("Unauthorized", code=401)
+
+        result = publish_across_platforms(
+            item,
+            settings=self.settings,
+            storage=self.storage,
+            telegram=_FailingTelegram(),
+            vk=None,
+            max_client=None,
+            card_factory=None,
+            clear_alert=lambda _key: None,
+            notify_admins=lambda _key, _text: None,
+        )
+
+        self.assertFalse(result.telegram_posted)
+        self.assertEqual(result.telegram_error_code, 401)
+        status = self.storage.get_publication_status(item)
+        self.assertEqual(status["telegram_posted"], 0)
+        self.assertEqual(status["telegram_message_id"], None)
+        self.assertTrue(self.storage.has_seen(item))
+
+        retry_telegram = _FakeTelegram()
+        retry_bot = VoronezhNewsBot(
+            self.settings,
+            self.sources,
+            self.storage,
+            _FakeFetcher({"riavrn": [], "moe": []}),
+            retry_telegram,
+        )
+        report = retry_bot.run_once(now_utc=datetime.now(timezone.utc) + timedelta(seconds=61))
+        self.assertEqual(report.posted, 1)
+        self.assertEqual(retry_telegram.published[0][1], item.title)
+        status = self.storage.get_publication_status(item)
+        self.assertEqual(status["telegram_status"], "sent")
+        self.assertEqual(status["telegram_attempt_count"], 2)
+
+    def test_failed_vk_publication_retries_without_duplicating_telegram(self) -> None:
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА",
+            title="В Воронеже откроют новую поликлинику",
+            url="https://riavrn.ru/news/vk-retry",
+            canonical_url="https://riavrn.ru/news/vk-retry",
+            guid="vk-retry",
+            published_at=datetime.now(timezone.utc),
+        )
+        self.storage.record_item(item, posted=True, telegram_message_id=777)
+        self.storage.record_platform_status(item, "telegram", posted=True, post_id=777)
+        self.storage.record_platform_status(item, "vk", posted=False, error="Temporary outage")
+
+        class _RecoveredVK:
+            def publish_news_item(self, _item, **kwargs) -> int:
+                return 321
+
+        telegram = _FakeTelegram()
+        bot = VoronezhNewsBot(
+            self.settings,
+            self.sources,
+            self.storage,
+            _FakeFetcher({"riavrn": [], "moe": []}),
+            telegram,
+            _RecoveredVK(),
+        )
+        report = bot.run_once(now_utc=datetime.now(timezone.utc) + timedelta(seconds=61))
+
+        self.assertEqual(report.vk_posted, 1)
+        self.assertEqual(telegram.published, [])
+        status = self.storage.get_publication_status(item)
+        self.assertEqual(status["telegram_posted"], 1)
+        self.assertEqual(status["vk_status"], "sent")
+        self.assertEqual(status["vk_post_id"], "321")
+        self.assertEqual(status["vk_attempt_count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,3 +72,18 @@ class CycleReport:
     errors: list[str] = field(default_factory=list)
     posted_titles: list[str] = field(default_factory=list)
     posted_items: list[NewsItem] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class PlatformPublicationResult:
+    """Результат независимой публикации новости в Telegram, ВК и MAX."""
+
+    telegram_posted: bool = False
+    telegram_message_id: int | None = None
+    vk_posted: bool = False
+    vk_post_id: str | None = None
+    max_posted: bool = False
+    max_post_id: str | None = None
+    telegram_error_code: int | None = None
+    telegram_error_description: str = ""
+    errors: list[str] = field(default_factory=list)

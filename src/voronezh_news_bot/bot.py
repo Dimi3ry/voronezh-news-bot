@@ -32,6 +32,7 @@ from .digest import (
     select_evening_digest_items,
 )
 from .models import CycleReport, FeedSource, NewsItem
+from .publication import publish_across_platforms
 from .rss_fetcher import RSSFetcher
 from .storage import NewsStorage
 from .telegram_client import TelegramClient, TelegramError
@@ -536,25 +537,29 @@ class VoronezhNewsBot:
             if self.telegram is None:
                 raise RuntimeError("TelegramClient не настроен для боевой публикации")
 
-            try:
-                card_factory = None
-                if self.settings.enable_branded_cards:
-                    local_dt = (item.published_at or now).astimezone(ZoneInfo(self.settings.timezone))
-                    card_factory = partial(render_news_card, item, _format_ru_date(local_dt))
+            card_factory = None
+            if self.settings.enable_branded_cards:
+                local_dt = (item.published_at or now).astimezone(ZoneInfo(self.settings.timezone))
+                card_factory = partial(render_news_card, item, _format_ru_date(local_dt))
 
-                msg_id = self.telegram.publish_news_item(
-                    self.settings.telegram_channel_id,
-                    item,
-                    send_images=self.settings.send_images,
-                    include_source=self.settings.include_source,
-                    include_timestamp=self.settings.include_timestamp,
-                    disable_notification=self.settings.disable_notification,
-                    tz_name=self.settings.timezone,
-                    card_factory=card_factory,
-                    social_links=self.settings.social_links,
-                    brand_badge=self.settings.enable_photo_watermark,
-                )
-                self.storage.record_item(item, posted=True, telegram_message_id=msg_id)
+            publication = publish_across_platforms(
+                item,
+                settings=self.settings,
+                storage=self.storage,
+                telegram=self.telegram,
+                vk=self.vk,
+                max_client=self.max,
+                card_factory=card_factory,
+                clear_alert=self._clear_alert,
+                notify_admins=lambda key, text: self._notify_admins(
+                    key,
+                    text,
+                    cooldown_hours=6,
+                ),
+            )
+            report.errors.extend(publication.errors)
+
+            if publication.telegram_posted:
                 recent_posted.append({
                     "title": item.title,
                     "summary": (item.summary or item.full_text or "").strip()[:600],
@@ -565,70 +570,12 @@ class VoronezhNewsBot:
                 posted_or_attempted += 1
                 report.posted_titles.append(item.title)
                 report.posted_items.append(item)
-                logger.info("Опубликовано [%s]: %s (msg_id=%s)", item.source_name, item.title, msg_id)
-
-                if self.vk is not None:
-                    try:
-                        vk_post_id = self.vk.publish_news_item(
-                            item,
-                            send_images=self.settings.send_images,
-                            include_source=self.settings.include_source,
-                            include_timestamp=self.settings.include_timestamp,
-                            tz_name=self.settings.timezone,
-                            card_factory=card_factory,
-                            social_links=self.settings.social_links,
-                            brand_badge=self.settings.enable_photo_watermark,
-                        )
-                        report.vk_posted += 1
-                        self._clear_alert("vk_auth_err")
-                        logger.info("Опубликовано в ВК [%s]: %s (post_id=%s)", item.source_name, item.title, vk_post_id)
-                    except VKError as exc:
-                        vk_err = f"Ошибка отправки в ВК '{item.title}': {exc}"
-                        report.errors.append(vk_err)
-                        logger.error(vk_err)
-                        if exc.code in {5, 15, 27}:
-                            self._notify_admins(
-                                "vk_auth_err",
-                                f"⚠️ <b>Проблема с публикацией в ВК (код {exc.code})</b>\n\n"
-                                f"<code>{html.escape(str(exc)[:260])}</code>\n\n"
-                                "Проверьте <code>VK_ACCESS_TOKEN</code> или права токена.",
-                                cooldown_hours=6,
-                            )
-
-                if self.max is not None:
-                    try:
-                        max_mid = self.max.publish_news_item(
-                            item,
-                            send_images=self.settings.send_images,
-                            include_source=self.settings.include_source,
-                            include_timestamp=self.settings.include_timestamp,
-                            tz_name=self.settings.timezone,
-                            card_factory=card_factory,
-                            social_links=self.settings.social_links,
-                            brand_badge=self.settings.enable_photo_watermark,
-                        )
-                        report.max_posted += 1
-                        self._clear_alert("max_auth_err")
-                        logger.info("Опубликовано в MAX [%s]: %s (mid=%s)", item.source_name, item.title, max_mid)
-                    except MaxError as exc:
-                        max_err = f"Ошибка отправки в MAX '{item.title}': {exc}"
-                        report.errors.append(max_err)
-                        logger.error(max_err)
-                        if exc.code in {401, 403}:
-                            self._notify_admins(
-                                "max_auth_err",
-                                f"⚠️ <b>Проблема с публикацией в MAX (HTTP {exc.code})</b>\n\n"
-                                f"<code>{html.escape(str(exc)[:260])}</code>\n\n"
-                                "Проверьте <code>MAX_BOT_TOKEN</code> и права бота в канале.",
-                                cooldown_hours=6,
-                            )
-            except TelegramError as exc:
-                err_msg = f"Ошибка отправки '{item.title}': {exc}"
-                report.errors.append(err_msg)
-                logger.error(err_msg)
-                if exc.code in {401, 403, 404}:
-                    # Критическая ошибка прав/токена — не тратим остальные новости в этом цикле
-                    break
+                if publication.vk_posted:
+                    report.vk_posted += 1
+                if publication.max_posted:
+                    report.max_posted += 1
+            elif publication.telegram_error_code in {401, 403, 404}:
+                break
 
             if publish_queue and self.settings.post_delay_seconds > 0:
                 if stop_event is not None:
@@ -637,6 +584,58 @@ class VoronezhNewsBot:
                     time.sleep(self.settings.post_delay_seconds)
 
         if not dry_run:
+            for retry_item, platform in self.storage.get_due_platform_publications(now_utc=now):
+                if stop_event is not None and stop_event.is_set():
+                    break
+                if platform == "telegram" and self.telegram is None:
+                    logger.warning(
+                        "Повтор Telegram отложен: клиент Telegram не настроен для %s",
+                        retry_item.title,
+                    )
+                    continue
+                if platform == "vk" and self.vk is None:
+                    logger.warning("Повтор ВК отложен: клиент ВК не настроен для %s", retry_item.title)
+                    continue
+                if platform == "max" and self.max is None:
+                    logger.warning("Повтор MAX отложен: клиент MAX не настроен для %s", retry_item.title)
+                    continue
+
+                retry_card_factory = None
+                if self.settings.enable_branded_cards:
+                    retry_local_dt = (retry_item.published_at or now).astimezone(
+                        ZoneInfo(self.settings.timezone)
+                    )
+                    retry_card_factory = partial(
+                        render_news_card,
+                        retry_item,
+                        _format_ru_date(retry_local_dt),
+                    )
+                retry_result = publish_across_platforms(
+                    retry_item,
+                    settings=self.settings,
+                    storage=self.storage,
+                    telegram=self.telegram,
+                    vk=self.vk,
+                    max_client=self.max,
+                    card_factory=retry_card_factory,
+                    clear_alert=self._clear_alert,
+                    notify_admins=lambda key, text: self._notify_admins(
+                        key,
+                        text,
+                        cooldown_hours=6,
+                    ),
+                    platforms={platform},
+                )
+                report.errors.extend(retry_result.errors)
+                if platform == "telegram" and retry_result.telegram_posted:
+                    report.posted += 1
+                    report.posted_titles.append(retry_item.title)
+                    report.posted_items.append(retry_item)
+                elif platform == "vk" and retry_result.vk_posted:
+                    report.vk_posted += 1
+                elif platform == "max" and retry_result.max_posted:
+                    report.max_posted += 1
+
             self.storage.mark_initialized()
             self.storage.set_last_poll(self._report_summary(report))
             self.maybe_send_scheduled_rubrics(now_utc=now)
@@ -1233,6 +1232,8 @@ class VoronezhNewsBot:
                 f"• Канал: <code>{html.escape(self.settings.telegram_channel_id)}</code>\n"
                 f"• Охват: <code>{html.escape(self.settings.voronezh_scope)}</code>\n"
                 f"• Всего опубликовано: <b>{stats['total_posted']}</b>\n"
+                f"• Ожидают повтора: <b>{stats['pending_retries']}</b>; "
+                f"попытки исчерпаны: <b>{stats['exhausted_retries']}</b>\n"
                 f"• Всего в базе: {stats['total_seen']}"
                 f"{quiet_line}\n"
                 f"• Последняя проверка (UTC): <code>{html.escape(str(last_poll))}</code>"

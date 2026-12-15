@@ -90,17 +90,18 @@ class MaxClientTests(unittest.TestCase):
         self.assertEqual(msg_json["attachments"][0]["payload"]["token"], "img_tok_42")
 
     def test_bot_posts_to_max_and_isolates_max_auth_error(self) -> None:
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА",
+            title="В Воронеже отключили отопление на улице Минской",
+            url="https://riavrn.ru/news/m1",
+            canonical_url="https://riavrn.ru/news/m1",
+            guid="m1",
+            published_at=datetime.now(timezone.utc),
+        )
+
         class _FakeFetcher:
             def fetch_all(self, sources):
-                item = NewsItem(
-                    source_id="riavrn",
-                    source_name="РИА",
-                    title="В Воронеже отключили отопление на улице Минской",
-                    url="https://riavrn.ru/news/m1",
-                    canonical_url="https://riavrn.ru/news/m1",
-                    guid="m1",
-                    published_at=datetime.now(timezone.utc),
-                )
                 return [item], {"riavrn": [item]}, {}
 
         class _FakeTelegram:
@@ -149,6 +150,10 @@ class MaxClientTests(unittest.TestCase):
                 self.assertEqual(report.max_posted, 0)
                 self.assertEqual(len(tg.messages), 1)
                 self.assertIn("Проблема с публикацией в MAX", tg.messages[0][1])
+                status = storage.get_publication_status(item)
+                self.assertEqual(status["telegram_posted"], 1)
+                self.assertEqual(status["max_posted"], 0)
+                self.assertIn("Unauthorized", status["max_error"])
             finally:
                 storage.close()
 

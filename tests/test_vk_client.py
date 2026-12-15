@@ -113,17 +113,18 @@ class VKClientTests(unittest.TestCase):
         self.assertIn("пользовательский токен", str(ctx.exception))
 
     def test_bot_posts_to_both_telegram_and_vk_and_isolates_vk_error(self) -> None:
+        item = NewsItem(
+            source_id="riavrn",
+            source_name="РИА",
+            title="В Воронеже отключили отопление на улице Минской",
+            url="https://riavrn.ru/news/10",
+            canonical_url="https://riavrn.ru/news/10",
+            guid="10",
+            published_at=datetime.now(timezone.utc),
+        )
+
         class _FakeFetcher:
             def fetch_all(self, sources):
-                item = NewsItem(
-                    source_id="riavrn",
-                    source_name="РИА",
-                    title="В Воронеже отключили отопление на улице Минской",
-                    url="https://riavrn.ru/news/10",
-                    canonical_url="https://riavrn.ru/news/10",
-                    guid="10",
-                    published_at=datetime.now(timezone.utc),
-                )
                 return [item], {"riavrn": [item]}, {}
 
         class _FakeTG:
@@ -167,6 +168,10 @@ class VKClientTests(unittest.TestCase):
                 self.assertEqual(report.vk_posted, 0)
                 self.assertEqual(len(report.errors), 1)
                 self.assertEqual(storage.get_stats()["total_posted"], 1)
+                status = storage.get_publication_status(item)
+                self.assertEqual(status["telegram_posted"], 1)
+                self.assertEqual(status["vk_posted"], 0)
+                self.assertIn("VK API error", status["vk_error"])
             finally:
                 storage.close()
 

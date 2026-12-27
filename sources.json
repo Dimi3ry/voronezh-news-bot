@@ -108,7 +108,7 @@
   {
     "id": "vk_rir",
     "name": "ВК РИР Энерго Воронеж",
-    "url": "https://vk.com/voronezh_quadra",
+    "url": "https://vk.com/voronezh_rir",
     "enabled": true,
     "default_tag": "ЖКХ",
     "priority": 13,

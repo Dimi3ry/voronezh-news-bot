@@ -249,6 +249,32 @@ class NewsStorage:
                 )
             self._conn.commit()
 
+    def prune(self, retention_days: int, *, now: datetime | None = None) -> int:
+        """Раз в сутки удаляет старые записи и сжимает файл базы.
+
+        Новости без даты публикации не удаляются: фильтр возраста их не отсекает,
+        и после удаления они могли бы выйти повторно.
+        """
+        now = now or datetime.now(timezone.utc)
+        today = now.date().isoformat()
+        if retention_days <= 0 or self._get_state("last_prune_date") == today:
+            return 0
+        cutoff = (now - timedelta(days=retention_days)).isoformat()
+        with self._lock:
+            deleted = self._conn.execute(
+                "DELETE FROM seen_items WHERE created_at < ? AND published_at IS NOT NULL",
+                (cutoff,),
+            ).rowcount
+            deleted += self._conn.execute(
+                "DELETE FROM submissions WHERE created_at < ? AND status != 'pending'",
+                (cutoff,),
+            ).rowcount
+            self._conn.commit()
+            if deleted:
+                self._conn.execute("VACUUM")
+        self._set_state("last_prune_date", today)
+        return deleted
+
     def record_source_success(self, source_id: str, item_count: int) -> None:
         now_iso = datetime.now(timezone.utc).isoformat()
         with self._lock:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import logging
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -640,8 +641,23 @@ class VoronezhNewsBot:
             self.storage.mark_initialized()
             self.storage.set_last_poll(self._report_summary(report))
             self.maybe_send_scheduled_rubrics(now_utc=now)
+            self._prune_storage(now)
 
         return report
+
+    def _prune_storage(self, now: datetime) -> None:
+        days = self.settings.db_retention_days
+        if days <= 0:
+            return
+        # Храним дольше, чем живут новости в фильтре возраста и антидубле
+        window_hours = max(self.settings.max_item_age_hours, self.settings.dedup_lookback_hours)
+        try:
+            deleted = self.storage.prune(max(days, window_hours // 24 + 1), now=now)
+        except sqlite3.Error as exc:
+            logger.warning("Не удалось очистить базу: %s", exc)
+            return
+        if deleted:
+            logger.info("Из базы удалено старых записей: %d", deleted)
 
     def _clear_alert(self, alert_key: str) -> None:
         state_key = f"alert_sent_{alert_key}"

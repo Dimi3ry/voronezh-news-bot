@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -598,7 +599,7 @@ class BotWorkflowTests(unittest.TestCase):
         self.assertIsNone(again)
         self.assertEqual(len(tg.photos), 2)
 
-    def test_guaranteed_one_post_per_cycle_by_default(self) -> None:
+    def test_guaranteed_one_post_per_cycle_when_enabled(self) -> None:
         now = datetime.now(timezone.utc)
         default_settings = Settings(
             telegram_bot_token="123:TEST",
@@ -648,6 +649,8 @@ class BotWorkflowTests(unittest.TestCase):
             ),
         ]
         tg = _FakeTelegram()
+        # Прежнее поведение теперь включается явно
+        default_settings = replace(default_settings, fallback_min_score=-5, fallback_idle_minutes=0)
         bot = VoronezhNewsBot(
             default_settings,
             self.sources[:1],

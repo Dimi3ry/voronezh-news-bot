@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from voronezh_news_bot.models import NewsItem
@@ -63,6 +63,25 @@ class StorageTests(unittest.TestCase):
         stats = self.storage.get_stats()
         self.assertEqual(stats["sources"][0]["consecutive_failures"], 0)
         self.assertEqual(stats["sources"][0]["last_item_count"], 30)
+
+    def test_prune_removes_only_old_dated_items(self) -> None:
+        def make(guid: str, published_at: datetime | None) -> NewsItem:
+            url = f"https://example.org/{guid}"
+            return NewsItem(
+                source_id="moe", source_name="МОЁ!", title=guid, url=url,
+                canonical_url=url, guid=guid, published_at=published_at,
+            )
+
+        dated = make("dated", datetime.now(timezone.utc))
+        undated = make("undated", None)
+        self.storage.record_item(dated, posted=True)
+        self.storage.record_item(undated, posted=False)
+        later = datetime.now(timezone.utc) + timedelta(days=15)
+
+        self.assertEqual(self.storage.prune(14), 0)
+        self.assertEqual(self.storage.prune(14, now=later), 1)
+        self.assertFalse(self.storage.has_seen(dated))
+        self.assertTrue(self.storage.has_seen(undated))
 
 
 if __name__ == "__main__":

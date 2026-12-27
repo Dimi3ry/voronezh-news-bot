@@ -119,7 +119,7 @@ DEFAULT_SOURCES: tuple[FeedSource, ...] = (
     FeedSource(
         id="vk_rir",
         name="ВК РИР Энерго Воронеж",
-        url="https://vk.com/voronezh_quadra",
+        url="https://vk.com/voronezh_rir",
         enabled=True,
         default_tag="ЖКХ",
         priority=13,
@@ -356,8 +356,8 @@ class Settings:
     national_max_age_hours: int = 24
     min_importance_score: int = 2
     enable_low_importance_fallback: bool = True
-    fallback_min_score: int = -5
-    fallback_idle_minutes: int = 0
+    fallback_min_score: int = 1
+    fallback_idle_minutes: int = 180
     include_keywords: tuple[str, ...] = ()
     exclude_keywords: tuple[str, ...] = DEFAULT_EXCLUDE_KEYWORDS
     dedup_similarity_threshold: float = 0.62
@@ -365,6 +365,7 @@ class Settings:
     initial_post_limit: int = 1
     max_posts_per_cycle: int = 1
     max_item_age_hours: int = 48
+    db_retention_days: int = 14
     post_delay_seconds: float = 2.5
     send_images: bool = True
     include_source: bool = False
@@ -482,8 +483,8 @@ def load_settings(
         national_max_age_hours=max(1, int(os.environ.get("NATIONAL_MAX_AGE_HOURS", "24"))),
         min_importance_score=max(0, int(os.environ.get("MIN_IMPORTANCE_SCORE", "2"))),
         enable_low_importance_fallback=_parse_bool(os.environ.get("ENABLE_LOW_IMPORTANCE_FALLBACK"), True),
-        fallback_min_score=int(os.environ.get("FALLBACK_MIN_SCORE", "-5")),
-        fallback_idle_minutes=max(0, int(os.environ.get("FALLBACK_IDLE_MINUTES", "0"))),
+        fallback_min_score=int(os.environ.get("FALLBACK_MIN_SCORE", "1")),
+        fallback_idle_minutes=max(0, int(os.environ.get("FALLBACK_IDLE_MINUTES", "180"))),
         include_keywords=_parse_csv(os.environ.get("INCLUDE_KEYWORDS")),
         exclude_keywords=exclude_keywords,
         dedup_similarity_threshold=dedup_threshold,
@@ -491,6 +492,7 @@ def load_settings(
         initial_post_limit=max(0, int(os.environ.get("INITIAL_POST_LIMIT", "1"))),
         max_posts_per_cycle=max(1, int(os.environ.get("MAX_POSTS_PER_CYCLE", "1"))),
         max_item_age_hours=max(1, int(os.environ.get("MAX_ITEM_AGE_HOURS", "48"))),
+        db_retention_days=max(0, int(os.environ.get("DB_RETENTION_DAYS", "14"))),
         post_delay_seconds=max(0.0, float(os.environ.get("POST_DELAY_SECONDS", "2.5"))),
         send_images=_parse_bool(os.environ.get("SEND_IMAGES"), True),
         include_source=_parse_bool(os.environ.get("INCLUDE_SOURCE"), False),
